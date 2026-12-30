@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Yamlify.Serialization;
@@ -444,9 +445,7 @@ public static class YamlSerializer
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(typeInfo);
         
-        using var memoryStream = new MemoryStream();
-        stream.CopyTo(memoryStream);
-        return Deserialize(memoryStream.ToArray().AsSpan(), typeInfo);
+        return DeserializeStream(stream, typeInfo, typeInfo.Options ?? YamlSerializerOptions.Default);
     }
 
     /// <summary>
@@ -466,9 +465,7 @@ public static class YamlSerializer
         var typeInfo = GetTypeInfoFromOptions<TValue>(options);
         options.MarkAsUsed();
 
-        using var memoryStream = new MemoryStream();
-        stream.CopyTo(memoryStream);
-        return DeserializeDocument(memoryStream.ToArray(), typeInfo, options);
+        return DeserializeStream(stream, typeInfo, options);
     }
 
     /// <summary>
@@ -508,9 +505,72 @@ public static class YamlSerializer
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(typeInfo);
         
-        using var memoryStream = new MemoryStream();
-        await stream.CopyToAsync(memoryStream, cancellationToken);
-        return Deserialize(memoryStream.ToArray().AsSpan(), typeInfo);
+        using var buffer = PooledStreamBuffer.CreateFor(stream);
+        while (await buffer.FillAsync(stream, cancellationToken).ConfigureAwait(false))
+        {
+        }
+
+        return Deserialize(buffer.Unread, typeInfo);
+    }
+
+    /// <summary>
+    /// Reads the documents of a stream one after the other, using the default type info resolver.
+    /// </summary>
+    /// <typeparam name="TValue">The type to deserialize each document to.</typeparam>
+    /// <param name="stream">The stream to read from.</param>
+    /// <param name="cancellationToken">A cancellation token.</param>
+    /// <returns>The value of each document.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when no TypeInfoResolver is configured on <see cref="YamlSerializerOptions.Default"/>.
+    /// </exception>
+    /// <inheritdoc cref="DeserializeAsyncEnumerable{TValue}(Stream, YamlTypeInfo{TValue}, CancellationToken)" path="/remarks"/>
+    public static IAsyncEnumerable<TValue?> DeserializeAsyncEnumerable<TValue>(
+        Stream stream,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var options = YamlSerializerOptions.Default;
+        var typeInfo = GetTypeInfoFromDefault<TValue>(options);
+        options.MarkAsUsed();
+        return DeserializeAsyncEnumerable(stream, typeInfo, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the documents of a stream one after the other.
+    /// </summary>
+    /// <typeparam name="TValue">The type to deserialize each document to.</typeparam>
+    /// <param name="stream">The stream to read from.</param>
+    /// <param name="typeInfo">The source-generated type info for the target type.</param>
+    /// <param name="cancellationToken">A cancellation token.</param>
+    /// <returns>The value of each document. It is null for a document without content.</returns>
+    /// <remarks>
+    /// <para>
+    /// Only the current document is held in memory, not the whole stream. A document is returned as soon as the
+    /// stream contains its end, which is a <c>...</c> marker, the <c>---</c> marker of the next document or the end
+    /// of the stream.
+    /// </para>
+    /// <para>
+    /// A document that is not valid throws a <see cref="YamlException"/> when it is reached, after the documents
+    /// before it were returned. The stream is not disposed.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await foreach (var manifest in YamlSerializer.DeserializeAsyncEnumerable(stream, MyContext.Default.Manifest))
+    /// {
+    ///     Console.WriteLine(manifest?.Kind);
+    /// }
+    /// </code>
+    /// </example>
+    public static IAsyncEnumerable<TValue?> DeserializeAsyncEnumerable<TValue>(
+        Stream stream,
+        YamlTypeInfo<TValue> typeInfo,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(typeInfo);
+
+        return ReadDocumentsAsync(stream, typeInfo, cancellationToken);
     }
 
     #endregion
@@ -551,13 +611,97 @@ public static class YamlSerializer
             "Ensure the type has a converter or serialize action configured.");
     }
 
+    private static TValue? DeserializeStream<TValue>(
+        Stream stream,
+        YamlTypeInfo<TValue> typeInfo,
+        YamlSerializerOptions options)
+    {
+        using var buffer = PooledStreamBuffer.CreateFor(stream);
+        while (buffer.Fill(stream))
+        {
+        }
+
+        return DeserializeDocument(buffer.Unread, typeInfo, options);
+    }
+
+    private static async IAsyncEnumerable<TValue?> ReadDocumentsAsync<TValue>(
+        Stream stream,
+        YamlTypeInfo<TValue> typeInfo,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var options = typeInfo.Options ?? YamlSerializerOptions.Default;
+        var state = new YamlReaderState(new YamlReaderOptions { MaxDepth = options.MaxDepth });
+        var scanner = new DocumentBoundaryScanner();
+        var isFinalBlock = false;
+
+        using var buffer = PooledStreamBuffer.Create();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (scanner.TryFindEnd(buffer.Unread, isFinalBlock, out var length))
+            {
+                var hasDocument = TryReadDocument(buffer.Unread[..length], typeInfo, options, ref state, out var value);
+                buffer.Advance(length);
+                if (hasDocument)
+                {
+                    yield return value;
+                }
+            }
+            else if (isFinalBlock)
+            {
+                yield break;
+            }
+            else
+            {
+                isFinalBlock = !await buffer.FillAsync(stream, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads a part of a stream that contains at most one document.
+    /// </summary>
+    /// <param name="utf8Yaml">The part of the stream.</param>
+    /// <param name="typeInfo">The source-generated type info for the target type.</param>
+    /// <param name="options">The options to read with.</param>
+    /// <param name="state">The position in the stream, so that errors refer to the stream and not to the part.</param>
+    /// <param name="value">The value of the document.</param>
+    /// <returns><c>false</c> if the part has no document, for example only comments.</returns>
+    private static bool TryReadDocument<TValue>(
+        ReadOnlySpan<byte> utf8Yaml,
+        YamlTypeInfo<TValue> typeInfo,
+        YamlSerializerOptions options,
+        ref YamlReaderState state,
+        out TValue? value)
+    {
+        var reader = new Utf8YamlReader(utf8Yaml, isFinalBlock: true, state);
+        MoveToDocumentContent(ref reader);
+
+        var hasDocument = reader.TokenType != YamlTokenType.StreamEnd;
+        value = hasDocument ? DeserializeCore(ref reader, typeInfo, options) : default;
+
+        // Reading to the end finds invalid content after the value and gives the position of the next document.
+        while (reader.Read())
+        {
+        }
+
+        state = reader.CurrentState;
+        return hasDocument;
+    }
+
     private static TValue? DeserializeDocument<TValue>(
         ReadOnlySpan<byte> utf8Yaml,
         YamlTypeInfo<TValue> typeInfo,
         YamlSerializerOptions options)
     {
         var reader = new Utf8YamlReader(utf8Yaml, new YamlReaderOptions { MaxDepth = options.MaxDepth });
+        MoveToDocumentContent(ref reader);
+        return DeserializeCore(ref reader, typeInfo, options);
+    }
 
+    private static void MoveToDocumentContent(ref Utf8YamlReader reader)
+    {
         while (reader.Read() && reader.TokenType is
             YamlTokenType.StreamStart or
             YamlTokenType.VersionDirective or
@@ -565,8 +709,6 @@ public static class YamlSerializer
             YamlTokenType.DocumentStart)
         {
         }
-
-        return DeserializeCore(ref reader, typeInfo, options);
     }
 
     private static TValue? DeserializeCore<TValue>(

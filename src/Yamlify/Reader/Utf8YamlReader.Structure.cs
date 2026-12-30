@@ -17,13 +17,14 @@ public ref partial struct Utf8YamlReader
     {
         while (true)
         {
-            if (Column == 0 && _buffer[_consumed..].StartsWith(ByteOrderMark))
+            SkipTrivia();
+
+            if (Column == 0 && !_hasDirectives && _buffer[_consumed..].StartsWith(ByteOrderMark))
             {
                 _consumed += ByteOrderMark.Length;
                 _lineStart = _consumed;
+                continue;
             }
-
-            SkipTrivia();
 
             if (AtEnd)
             {
@@ -104,6 +105,7 @@ public ref partial struct Utf8YamlReader
 
         _tagHandles = null;
         _anchors = null;
+        _aliasExpansion = 0;
         _stage = ReaderStage.BetweenDocuments;
         return Emit(YamlTokenType.DocumentEnd);
     }

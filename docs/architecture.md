@@ -37,6 +37,12 @@ If a context allows merge keys (`<<`), they are resolved in a similar way. The r
 
 `ValueSpan` is the raw text of a scalar in the input. `GetString()` and the other getters apply folding, escape sequences and block indentation, using a pooled buffer where one is needed.
 
+### Streams
+
+The reader works on a contiguous span, which keeps it fast and lets it go back for aliases and merge keys. `YamlSerializer` therefore reads a stream into a pooled buffer until it has a whole document.
+
+`DeserializeAsyncEnumerable` finds the end of a document without parsing it. YAML does not allow `---` and `...` at the start of a line as content, not even inside quotes or block scalars, so only the start of each line has to be checked. Each document is then read with the same generated code as any other input. The position is carried over, so errors refer to the whole stream.
+
 ## Writer
 
 `Utf8YamlWriter` checks whether each string can be written in the requested style and would be read as the same string again. If not, it uses quotes. `ScalarStyle.Verbatim` turns off this check, for output that is processed further, such as templates.

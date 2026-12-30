@@ -71,6 +71,8 @@ static Yamlify.Serialization.YamlMergeKeys.IsMerged(in Yamlify.Utf8YamlReader re
 static Yamlify.Serialization.YamlMergeKeys.TryDefer(ref Yamlify.Utf8YamlReader reader) -> bool
 static Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in Yamlify.Utf8YamlReader reader) -> void
 static Yamlify.Serialization.YamlReadErrors.UnexpectedValue(in Yamlify.Utf8YamlReader reader, string! expected) -> Yamlify.YamlException!
+static Yamlify.Serialization.YamlSerializer.DeserializeAsyncEnumerable<TValue>(System.IO.Stream! stream, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<TValue?>!
+static Yamlify.Serialization.YamlSerializer.DeserializeAsyncEnumerable<TValue>(System.IO.Stream! stream, Yamlify.Serialization.YamlTypeInfo<TValue>! typeInfo, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<TValue?>!
 static Yamlify.Serialization.YamlValue.Create(bool value) -> Yamlify.Serialization.YamlValue!
 static Yamlify.Serialization.YamlValue.Create(double value) -> Yamlify.Serialization.YamlValue!
 static Yamlify.Serialization.YamlValue.Create(long value) -> Yamlify.Serialization.YamlValue!

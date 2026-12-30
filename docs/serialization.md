@@ -558,6 +558,26 @@ services:
 - Merged mappings can have merge keys themselves
 - Merge keys are never written. The merged entries are written instead
 
+### Streams With Several Documents
+
+`Deserialize` and `DeserializeAsync` return the first document of a stream. `DeserializeAsyncEnumerable` returns all of them, one after the other:
+
+```csharp
+await using var stream = File.OpenRead("manifests.yaml");
+
+await foreach (var manifest in YamlSerializer.DeserializeAsyncEnumerable(stream, MyContext.Default.Manifest))
+{
+    Console.WriteLine(manifest?.Kind);
+}
+```
+
+- Only the current document is held in memory, together with what was already read of the next ones
+- A document is returned when its end was read: a `...` marker, the `---` of the next document, or the end of the stream. If a sender keeps the stream open, it should end each document with `...`, otherwise the document is only returned when the next one starts
+- All documents have the same type. Use `YamlValue` if they differ
+- A document without content is returned as null. Parts with only comments are skipped
+- An invalid document throws a `YamlException` with its position in the stream, after the documents before it were returned
+- The stream is not disposed
+
 The setting is applied when the code is generated. Without it, the generated code has no logic for merging.
 
 If the type of a property depends on a [sibling discriminator](#sibling-discrimination), the property cannot be in the mapping itself while its discriminator is in a merged one. This throws a `YamlException`.
