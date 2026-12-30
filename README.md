@@ -23,7 +23,7 @@ Every pull request runs these tests:
 
 ## Known Limitations
 
-- Merge keys (`<<`) are not part of YAML 1.2 and not supported. Deserializing one to an object or a dictionary with string keys throws a `YamlException`
+- Merge keys (`<<`) are not part of YAML 1.2 and throw a `YamlException` by default. Set [`AllowMergeKeys`](docs/serialization.md#merge-keys) to resolve them
 - A document has to be in memory as a whole. Reading it in chunks is not supported
 
 ## Installation

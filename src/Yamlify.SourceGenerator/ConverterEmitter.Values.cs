@@ -12,6 +12,7 @@ internal sealed partial class ConverterEmitter
     private const string AtMapping = "reader.TokenType == global::Yamlify.YamlTokenType.MappingStart";
     private const string AtSequence = "reader.TokenType == global::Yamlify.YamlTokenType.SequenceStart";
     private const string InMapping = "reader.TokenType is not (global::Yamlify.YamlTokenType.MappingEnd or global::Yamlify.YamlTokenType.None)";
+    private const string ThrowIfMergeKey = "global::Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in reader);";
     private const string InSequence = "reader.TokenType is not (global::Yamlify.YamlTokenType.SequenceEnd or global::Yamlify.YamlTokenType.None)";
 
     /// <summary>
@@ -44,7 +45,7 @@ internal sealed partial class ConverterEmitter
         }
         else if (valueType.IsYamlify("YamlValue"))
         {
-            _code.Line($"{target} = global::Yamlify.Serialization.YamlValue.Read(ref reader);");
+            _code.Line($"{target} = global::Yamlify.Serialization.YamlValue.Read(ref reader{(_context.Options.AllowsMergeKeys ? ", allowMergeKeys: true" : "")});");
         }
         else if (CollectionShape.Find(type) is { IsFrameworkType: true } collection)
         {
@@ -130,14 +131,14 @@ internal sealed partial class ConverterEmitter
 
             using (_code.Block($"while ({(isDictionary ? InMapping : InSequence)})"))
             {
-                var key = isDictionary ? EmitKeyRead(collection.Key!) : null;
+                var key = isDictionary ? EmitKeyRead(collection, items) : null;
                 var item = _code.Local("item");
                 _code.Line($"{collection.Element.AnnotatedName()} {item} = default!;");
                 EmitValueRead(collection.Element, item, usage.ForElements(collection));
 
                 // Types such as LinkedList<T> only have these members through the interface.
                 _code.Line(isDictionary
-                    ? $"((global::System.Collections.Generic.IDictionary<{collection.Key!.AnnotatedName()}, {collection.Element.AnnotatedName()}>){items})[{key}] = {item};"
+                    ? $"{AsDictionary(collection, items)}[{key}] = {item};"
                     : $"((global::System.Collections.Generic.ICollection<{collection.Element.AnnotatedName()}>){items}).Add({item});");
             }
 
@@ -154,8 +155,9 @@ internal sealed partial class ConverterEmitter
     /// <summary>
     /// Emits code that reads the key of a dictionary entry. Entries with an unsupported key type are skipped.
     /// </summary>
-    private string EmitKeyRead(ITypeSymbol type)
+    private string EmitKeyRead(CollectionShape collection, string items)
     {
+        var type = collection.Key!;
         if (ScalarTypes.Find(type) is not { } scalar)
         {
             _code.Line("reader.Skip();");
@@ -164,19 +166,53 @@ internal sealed partial class ConverterEmitter
             return $"default({type.FullName()})!";
         }
 
-        if (type.SpecialType == SpecialType.System_String)
+        var key = _code.Local("key");
+        var isMerged = _code.Local("isMerged");
+        if (_context.Options.AllowsMergeKeys)
         {
-            _code.Line("global::Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in reader);");
+            EmitMergeKeyRead(isMerged);
+        }
+        else if (type.SpecialType == SpecialType.System_String)
+        {
+            _code.Line(ThrowIfMergeKey);
         }
 
-        var key = _code.Local("key");
         using (_code.Block($"if (!({AtScalar} && {scalar.Condition(key)}))"))
         {
             _code.Line($"{ThrowUnexpectedValue(scalar.Expected)};");
         }
 
         _code.Line("reader.Read();");
+        if (_context.Options.AllowsMergeKeys)
+        {
+            using (_code.Block($"if ({isMerged} && {AsDictionary(collection, items)}.ContainsKey({scalar.Value(key)}))"))
+            {
+                _code.Line("reader.Skip();");
+                _code.Line("continue;");
+            }
+        }
+
         return scalar.Value(key);
+    }
+
+    /// <summary>
+    /// Returns an expression for a dictionary whose members may only be available through the interface.
+    /// </summary>
+    private static string AsDictionary(CollectionShape collection, string items) =>
+        $"((global::System.Collections.Generic.IDictionary<{collection.Key!.AnnotatedName()}, {collection.Element.AnnotatedName()}>){items})";
+
+    /// <summary>
+    /// Emits code at the start of a loop over the entries of a mapping. A merge key is left for the end of the
+    /// mapping. For other keys, the variable tells whether they come from a merged mapping.
+    /// </summary>
+    private void EmitMergeKeyRead(string isMerged)
+    {
+        using (_code.Block("if (global::Yamlify.Serialization.YamlMergeKeys.TryDefer(ref reader))"))
+        {
+            _code.Line("continue;");
+        }
+
+        _code.Line($"var {isMerged} = global::Yamlify.Serialization.YamlMergeKeys.IsMerged(in reader);");
     }
 
     private void EmitValueWrite(ITypeSymbol type, string value, MemberUsage usage, bool ignoreConverter = false)

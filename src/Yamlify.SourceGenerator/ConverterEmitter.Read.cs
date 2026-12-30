@@ -47,11 +47,23 @@ internal sealed partial class ConverterEmitter
                 || siblings.Contains(member.Name))
             .ToList();
 
+        // A member with this name takes the key for itself.
+        var hasMergeKeys = members.All(member => member.SerializedName != "<<");
+        var mergesKeys = hasMergeKeys && _context.Options.AllowsMergeKeys;
+
         foreach (var member in members)
         {
             var parameter = arguments.FirstOrDefault(argument => argument.Member == member).Parameter;
             _code.Line($"{member.Type.AnnotatedName()} {member.ValueLocal} = {GetInitialValue(member, parameter)};");
             _code.Line($"var {member.IsSetLocal} = false;");
+            if (mergesKeys)
+            {
+                _code.Line($"var {member.IsSeenLocal} = false;");
+                if (member.Sibling is not null)
+                {
+                    _code.Line($"var {member.IsEarlyLocal} = false;");
+                }
+            }
         }
 
         _code.Line("reader.Read();");
@@ -64,16 +76,20 @@ internal sealed partial class ConverterEmitter
                 _code.Line("continue;");
             }
 
-            if (members.All(member => member.SerializedName != "<<"))
+            if (mergesKeys)
             {
-                _code.Line("global::Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in reader);");
+                EmitMergeKeyRead("isMerged");
+            }
+            else if (hasMergeKeys)
+            {
+                _code.Line(ThrowIfMergeKey);
             }
 
             _code.Line("var name = reader.GetString();");
             _code.Line("reader.Read();");
             using (_code.Block("switch (name)"))
             {
-                EmitMemberCases(members);
+                EmitMemberCases(members, mergesKeys);
                 _code.Line("default:");
                 _code.Line("reader.Skip();");
                 _code.Line("break;");
@@ -149,7 +165,7 @@ internal sealed partial class ConverterEmitter
     /// Emits the cases for all names under which a member is found. Besides the name that is written, these are the
     /// C# name and its variants for the known naming policies, as long as no other member uses them.
     /// </summary>
-    private void EmitMemberCases(List<MemberModel> members)
+    private void EmitMemberCases(List<MemberModel> members, bool mergesKeys)
     {
         var names = new Dictionary<string, MemberModel>(StringComparer.Ordinal);
         foreach (var member in members)
@@ -178,6 +194,11 @@ internal sealed partial class ConverterEmitter
                 _code.Line($"case {Literal(label)}:");
             }
 
+            if (mergesKeys)
+            {
+                EmitMergeCheck(member, members);
+            }
+
             EmitMemberRead(member);
             _code.Line("break;");
         }
@@ -189,6 +210,35 @@ internal sealed partial class ConverterEmitter
                 names.Add(name, member);
             }
         }
+    }
+
+    /// <summary>
+    /// Emits code that skips a merged value if the object has one of its own.
+    /// </summary>
+    private void EmitMergeCheck(MemberModel member, List<MemberModel> members)
+    {
+        using (_code.Block($"if (isMerged && {member.IsSeenLocal})"))
+        {
+            _code.Line("reader.Skip();");
+            _code.Line("break;");
+        }
+
+        // Merged entries come last. A value whose type depends on one of them was skipped before the type was known.
+        foreach (var dependent in members.Where(other => other.Sibling?.MemberName == member.Name))
+        {
+            using (_code.Block($"if (isMerged && {dependent.IsEarlyLocal})"))
+            {
+                var message = $"The type of '{dependent.SerializedName}' depends on '{member.SerializedName}', which must not come from a merged mapping if '{dependent.SerializedName}' does not.";
+                _code.Line($"throw new global::Yamlify.YamlException({Literal(message)}, reader.TokenStart);");
+            }
+        }
+
+        if (members.FirstOrDefault(other => other.Name == member.Sibling?.MemberName) is { } discriminator)
+        {
+            _code.Line($"{member.IsEarlyLocal} = !{discriminator.IsSeenLocal} && !reader.IsNull();");
+        }
+
+        _code.Line($"{member.IsSeenLocal} = true;");
     }
 
     private void EmitMemberRead(MemberModel member)
@@ -374,7 +424,18 @@ internal sealed partial class ConverterEmitter
             _code.Line("reader.Read();");
             using (_code.Block($"while ({InMapping})"))
             {
-                _code.Line("global::Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in reader);");
+                if (_context.Options.AllowsMergeKeys)
+                {
+                    using (_code.Block("if (global::Yamlify.Serialization.YamlMergeKeys.TryDefer(ref reader))"))
+                    {
+                        _code.Line("continue;");
+                    }
+                }
+                else
+                {
+                    _code.Line(ThrowIfMergeKey);
+                }
+
                 _code.Line($"var isDiscriminator = {AtScalar} && reader.GetString() == {Literal(polymorphic.DiscriminatorName)};");
                 _code.Line("reader.Skip();");
                 using (_code.Block("if (isDiscriminator)"))

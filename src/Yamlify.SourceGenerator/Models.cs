@@ -63,6 +63,8 @@ internal sealed class ContextOptions
 
     public bool WritesDiscriminatorFirst { get; set; }
 
+    public bool AllowsMergeKeys { get; set; }
+
     /// <summary>
     /// Gets the assignments for the <c>YamlSerializerOptions</c> of the context that differ from the defaults.
     /// </summary>
@@ -217,6 +219,18 @@ internal sealed class MemberModel(ISymbol symbol, ITypeSymbol type)
     /// Gets the local variable that holds whether the YAML contained a value.
     /// </summary>
     public string IsSetLocal => $"_set_{Name}";
+
+    /// <summary>
+    /// Gets the local variable that holds whether the key was read, also if its value was null. Only used with merge
+    /// keys.
+    /// </summary>
+    public string IsSeenLocal => $"_seen_{Name}";
+
+    /// <summary>
+    /// Gets the local variable that holds whether the value was read before the discriminator that it depends on.
+    /// Only used with merge keys.
+    /// </summary>
+    public string IsEarlyLocal => $"_early_{Name}";
 
     /// <summary>
     /// Gets the name for use in an expression, escaped in case it is a keyword.

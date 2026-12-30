@@ -29,6 +29,10 @@ Anchors, tags and aliases are reported as tokens. `YamlSerializer` leaves them o
 
 For that, the reader remembers its state at each anchor. At an alias it goes back to that state, reads the node again and then continues after the alias. This needs no buffer for the tokens. Aliases may repeat up to 10 MB of content per document, so that a small document cannot exhaust the memory.
 
+### Merge Keys
+
+If a context allows merge keys (`<<`), they are resolved in a similar way. The reader steps over the value of the key and remembers where it was. At the end of the mapping it goes back and reports the merged entries as if they were part of the mapping. The generated code reads them with the same typed code, and skips those that it already has.
+
 ### Scalars
 
 `ValueSpan` is the raw text of a scalar in the input. `GetString()` and the other getters apply folding, escape sequences and block indentation, using a pooled buffer where one is needed.

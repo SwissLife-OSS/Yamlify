@@ -220,13 +220,27 @@ public sealed class YamlValue : IEquatable<YamlValue>
     /// The content cannot be represented, because of an alias without a node, a collection used as a key,
     /// a repeated key, or an integer that does not fit into 64 bits.
     /// </exception>
-    public static YamlValue Read(ref Utf8YamlReader reader)
+    public static YamlValue Read(ref Utf8YamlReader reader) => Read(ref reader, allowMergeKeys: false);
+
+    /// <summary>
+    /// Reads the value at the current position and advances the reader past it.
+    /// </summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="allowMergeKeys">
+    /// Whether to replace merge keys (<c>&lt;&lt;</c>) by the entries they stand for. Otherwise they are ordinary keys.
+    /// </param>
+    /// <returns>The value.</returns>
+    /// <exception cref="YamlException">
+    /// The content cannot be represented, because of an alias without a node, a collection used as a key,
+    /// a repeated key, an invalid merge, or an integer that does not fit into 64 bits.
+    /// </exception>
+    public static YamlValue Read(ref Utf8YamlReader reader, bool allowMergeKeys)
     {
         var resolvedNodes = reader.ResolvesNodes;
         reader.ResolvesNodes = true;
         try
         {
-            return ReadNode(ref reader);
+            return ReadNode(ref reader, allowMergeKeys);
         }
         finally
         {
@@ -234,7 +248,7 @@ public sealed class YamlValue : IEquatable<YamlValue>
         }
     }
 
-    private static YamlValue ReadNode(ref Utf8YamlReader reader)
+    private static YamlValue ReadNode(ref Utf8YamlReader reader, bool allowMergeKeys)
     {
         switch (reader.TokenType)
         {
@@ -248,21 +262,21 @@ public sealed class YamlValue : IEquatable<YamlValue>
                 reader.Read();
                 while (reader.TokenType != YamlTokenType.SequenceEnd)
                 {
-                    items.Add(ReadNode(ref reader));
+                    items.Add(ReadNode(ref reader, allowMergeKeys));
                 }
 
                 reader.Read();
                 return new YamlValue(items.ToArray());
 
             case YamlTokenType.MappingStart:
-                return ReadMapping(ref reader);
+                return ReadMapping(ref reader, allowMergeKeys);
 
             default:
                 throw new YamlException($"Expected a value but found {reader.TokenType}.", reader.TokenStart);
         }
     }
 
-    private static YamlValue ReadMapping(ref Utf8YamlReader reader)
+    private static YamlValue ReadMapping(ref Utf8YamlReader reader, bool allowMergeKeys)
     {
         var keys = new HashSet<string>();
         var properties = new List<KeyValuePair<string, YamlValue>>();
@@ -274,14 +288,27 @@ public sealed class YamlValue : IEquatable<YamlValue>
                 throw new YamlException("Only scalars are supported as mapping keys.", reader.TokenStart);
             }
 
+            if (allowMergeKeys && YamlMergeKeys.TryDefer(ref reader))
+            {
+                continue;
+            }
+
+            var isMerged = YamlMergeKeys.IsMerged(in reader);
             var key = reader.GetString() ?? string.Empty;
             if (!keys.Add(key))
             {
+                if (isMerged)
+                {
+                    reader.Skip();
+                    reader.Skip();
+                    continue;
+                }
+
                 throw new YamlException($"The key '{key}' occurs more than once.", reader.TokenStart);
             }
 
             reader.Read();
-            properties.Add(new(key, ReadNode(ref reader)));
+            properties.Add(new(key, ReadNode(ref reader, allowMergeKeys)));
         }
 
         reader.Read();

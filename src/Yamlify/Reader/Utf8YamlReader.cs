@@ -61,6 +61,7 @@ public ref partial struct Utf8YamlReader
 
     private ImmutableDictionary<string, AnchoredNode>? _anchors;
     private AliasReturn? _aliasReturn;
+    private MergeScope? _mergeScope;
     private long _aliasExpansion;
 
     /// <summary>
@@ -178,8 +179,8 @@ public ref partial struct Utf8YamlReader
     {
         _readCount++;
 
-        // The node of an alias is read to its end, even if the reader does not resolve nodes any more.
-        if (!_resolvesNodes && _aliasReturn is null)
+        // Aliases and merges are read to their end, even if the reader does not resolve nodes any more.
+        if (!_resolvesNodes && _aliasReturn is null && _mergeScope is null)
         {
             return ReadToken();
         }

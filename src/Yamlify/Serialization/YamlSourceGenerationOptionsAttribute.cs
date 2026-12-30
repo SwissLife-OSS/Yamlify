@@ -113,6 +113,16 @@ public sealed class YamlSourceGenerationOptionsAttribute : Attribute
     public bool AlwaysWriteDecimalPoint { get; set; }
 
     /// <summary>
+    /// Gets or sets whether merge keys (<c>&lt;&lt;</c>) are resolved when YAML is read.
+    /// </summary>
+    /// <remarks>
+    /// Merge keys are not part of YAML 1.2. By default, they throw a <see cref="YamlException"/>. When true, the
+    /// entries of the merged mappings are read into the type like those of the mapping itself, which take precedence.
+    /// This is decided at compile time and only affects the types of this context. Merge keys are never written.
+    /// </remarks>
+    public bool AllowMergeKeys { get; set; }
+
+    /// <summary>
     /// Gets or sets the line break, either "\n" or "\r\n".
     /// </summary>
     public string NewLine { get; set; } = "\n";

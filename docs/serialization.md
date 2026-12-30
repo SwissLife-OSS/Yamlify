@@ -528,7 +528,41 @@ An alias (`*name`) is read like the node it refers to, so each alias creates an 
 - An alias inside the node that it refers to
 - Aliases that repeat more than 10 MB in total
 
-Merge keys (`<<`) are not supported. A plain `<<` key throws a `YamlException` in objects and in dictionaries with string keys. `YamlValue` keeps it as an ordinary property. A quoted `"<<"` is a normal key everywhere.
+### Merge Keys
+
+Merge keys (`<<`) are not part of YAML 1.2. By default, a plain `<<` key throws a `YamlException` in objects and in dictionaries with string keys, and `YamlValue` keeps it as an ordinary property. A quoted `"<<"` is a normal key everywhere.
+
+Set `AllowMergeKeys` to resolve them in all types of a context:
+
+```csharp
+[YamlSerializable(typeof(ComposeFile))]
+[YamlSourceGenerationOptions(AllowMergeKeys = true)]
+public partial class ComposeContext : YamlSerializerContext { }
+```
+
+```yaml
+x-defaults: &defaults
+  restart: always
+  image: base
+
+services:
+  web:
+    <<: *defaults
+    image: nginx   # restart is "always", image is "nginx"
+```
+
+- The value is a mapping, an alias of one, or a sequence of these. Anything else throws a `YamlException`
+- Entries of the mapping itself take precedence, wherever the `<<` is, and also if their value is null
+- In a sequence, earlier mappings take precedence over later ones
+- Only the entries of the mapping are merged, not the content of their values
+- Merged mappings can have merge keys themselves
+- Merge keys are never written. The merged entries are written instead
+
+The setting is applied when the code is generated. Without it, the generated code has no logic for merging.
+
+If the type of a property depends on a [sibling discriminator](#sibling-discrimination), the property cannot be in the mapping itself while its discriminator is in a merged one. This throws a `YamlException`.
+
+Custom converters that read a mapping can use `YamlMergeKeys` to do the same.
 
 ---
 

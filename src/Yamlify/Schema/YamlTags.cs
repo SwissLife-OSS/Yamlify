@@ -29,6 +29,9 @@ public static class YamlTags
     /// <summary>The mapping tag.</summary>
     public const string Map = "tag:yaml.org,2002:map";
 
+    // From YAML 1.1. There is no such tag in the schemas of YAML 1.2.
+    internal const string Merge = "tag:yaml.org,2002:merge";
+
     /// <summary>The binary tag (base64 encoded).</summary>
     public const string Binary = "tag:yaml.org,2002:binary";
 

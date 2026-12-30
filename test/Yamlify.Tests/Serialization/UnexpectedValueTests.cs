@@ -129,7 +129,7 @@ public class UnexpectedValueTests
     {
         var exception = Assert.Throws<YamlException>(() => Deserialize(yaml));
 
-        Assert.StartsWith("The merge key '<<' is not supported.", exception.Message);
+        Assert.StartsWith("The merge key '<<' is not allowed.", exception.Message);
         Assert.Equal(line, exception.Position!.Value.Line);
     }
 

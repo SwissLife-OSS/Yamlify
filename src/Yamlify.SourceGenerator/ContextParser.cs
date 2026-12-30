@@ -82,6 +82,9 @@ internal sealed class ContextParser
                     options.IncludeFields = value;
                     AddOption(value ? "true" : "false");
                     break;
+                case ("AllowMergeKeys", bool value):
+                    options.AllowsMergeKeys = value;
+                    break;
                 case ("GenerationMode", _):
                     break;
                 case (_, bool value):

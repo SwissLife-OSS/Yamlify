@@ -67,6 +67,16 @@ public ref partial struct Utf8YamlReader
                     if (_aliasReturn is not null)
                     {
                         CountAliasExpansion();
+                    }
+
+                    if (_mergeScope is not null && !ContinueMerge())
+                    {
+                        _nodeTag = null;
+                        break;
+                    }
+
+                    if (_aliasReturn is not null)
+                    {
                         ReturnFromAlias();
                     }
 

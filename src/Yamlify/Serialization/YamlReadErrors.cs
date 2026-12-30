@@ -35,9 +35,11 @@ public static class YamlReadErrors
     /// <exception cref="YamlException">The key is a merge key.</exception>
     public static void ThrowIfMergeKey(in Utf8YamlReader reader)
     {
-        if (reader.ScalarStyle == ScalarStyle.Plain && reader.ValueSpan.SequenceEqual("<<"u8))
+        if (reader.IsMergeKey)
         {
-            throw new YamlException("The merge key '<<' is not supported.", reader.TokenStart);
+            throw new YamlException(
+                "The merge key '<<' is not allowed. Set AllowMergeKeys in [YamlSourceGenerationOptions] to resolve it.",
+                reader.TokenStart);
         }
     }
 }
