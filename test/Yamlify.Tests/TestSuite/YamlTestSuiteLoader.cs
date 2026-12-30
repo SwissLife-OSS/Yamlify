@@ -156,16 +156,7 @@ public static class YamlTestSuiteLoader
         var fileName = Path.GetFileNameWithoutExtension(filePath);
         var content = File.ReadAllText(filePath);
         
-        List<YamlTestCaseRaw>? testCases;
-        try
-        {
-            testCases = YamlSerializer.Deserialize<List<YamlTestCaseRaw>>(content, SerializerOptions);
-        }
-        catch
-        {
-            // If deserialization fails, skip this file
-            yield break;
-        }
+        var testCases = YamlSerializer.Deserialize<List<YamlTestCaseRaw>>(content, SerializerOptions);
         
         if (testCases == null)
         {
@@ -173,8 +164,12 @@ public static class YamlTestSuiteLoader
         }
 
         int subIndex = 0;
+        string? tree = null;
         foreach (var raw in testCases)
         {
+            // A variant without its own event tree inherits it from the variant before.
+            tree = raw.Tree ?? tree;
+
             // Generate unique ID: filename for single case, filename:N for multiple cases
             var id = testCases.Count == 1 ? fileName : $"{fileName}:{subIndex}";
             var name = raw.Name ?? fileName;
@@ -195,7 +190,7 @@ public static class YamlTestSuiteLoader
                 From = raw.From ?? "",
                 Tags = raw.Tags ?? "",
                 Yaml = DecodeTestSuiteContent(raw.Yaml ?? ""),
-                Tree = raw.Tree ?? "",
+                Tree = DecodeTestSuiteContent(tree ?? ""),
                 Json = raw.Json,
                 Dump = raw.Dump,
                 Fail = raw.Fail,
@@ -216,8 +211,8 @@ public static class YamlTestSuiteLoader
     ///   - — is U+2014 (EM DASH)
     ///   - » is U+00BB (RIGHT-POINTING DOUBLE ANGLE QUOTATION MARK)
     /// - ↵ (U+21B5) DOWNWARDS ARROW WITH CORNER LEFTWARDS → (stripped, newline already present)
-    /// - ∎ (U+220E) END OF PROOF → (stripped, end marker)
-    /// - ⇔ (U+21D4) LEFT RIGHT DOUBLE ARROW → (stripped, BOM indicator)
+    /// - ∎ (U+220E) END OF PROOF → (stripped together with the final newline)
+    /// - ⇔ (U+21D4) LEFT RIGHT DOUBLE ARROW → byte order mark
     /// - ← (U+2190) LEFTWARDS ARROW → carriage return
     /// </remarks>
     internal static string DecodeTestSuiteContent(string content)
@@ -279,9 +274,15 @@ public static class YamlTestSuiteLoader
                     result.Append('\t');
                     break;
                 case '\u21B5': // ↵ DOWNWARDS ARROW WITH CORNER LEFTWARDS (strip - newline follows)
-                case '\u220E': // ∎ END OF PROOF (strip - end of input marker)
-                case '\u21D4': // ⇔ LEFT RIGHT DOUBLE ARROW (strip - BOM indicator)
-                    // Skip these marker characters
+                    break;
+                case '\u220E': // ∎ END OF PROOF → input ends here, without the final newline
+                    if (i + 1 < content.Length && content[i + 1] == '\n')
+                    {
+                        i++;
+                    }
+                    break;
+                case '\u21D4': // ⇔ LEFT RIGHT DOUBLE ARROW → byte order mark
+                    result.Append('\uFEFF');
                     break;
                 case '\u2190': // ← LEFTWARDS ARROW → carriage return
                     result.Append('\r');

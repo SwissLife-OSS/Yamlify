@@ -108,8 +108,15 @@ public sealed class YamlSequenceNode : YamlNode, IList<YamlNode>
     public override void Accept(IYamlVisitor visitor) => visitor.Visit(this);
 
     /// <inheritdoc/>
-    public override YamlNode DeepClone()
+    public override YamlNode DeepClone() => DeepClone(CreateCloneMap());
+
+    internal override YamlNode DeepClone(Dictionary<YamlNode, YamlNode> clones)
     {
+        if (clones.TryGetValue(this, out var existing))
+        {
+            return existing;
+        }
+
         var clone = new YamlSequenceNode
         {
             Anchor = Anchor,
@@ -118,12 +125,13 @@ public sealed class YamlSequenceNode : YamlNode, IList<YamlNode>
             Start = Start,
             End = End
         };
-        
+        clones.Add(this, clone);
+
         foreach (var child in _children)
         {
-            clone.Add(child.DeepClone());
+            clone.Add(child.DeepClone(clones));
         }
-        
+
         return clone;
     }
 

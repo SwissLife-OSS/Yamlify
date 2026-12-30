@@ -1,25 +1,30 @@
 # Yamlify
 
-<p align="center">
-  <i>✨ 100% vibe engineered ✨</i>
-</p>
-
-A high-performance, AOT-compatible YAML 1.2 serializer for .NET.
+Type-safe, source-generated YAML 1.2 for .NET, without reflection.
 
 [![NuGet](https://img.shields.io/nuget/v/Yamlify.svg)](https://www.nuget.org/packages/Yamlify)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## Features
 
-- **100% AOT-compatible** - No reflection at runtime, works with Native AOT, iOS, and WebAssembly
-- **Source-generated serialization** - Type-safe serialization code generated at compile time
-- **Zero-allocation parsing** - Uses `ref struct` and `Span<T>` for allocation-free operation
-- **YAML 1.2 compliant** - Full support for the latest YAML specification
+- **Source-generated** - Serialization code is generated at compile time, so there is no reflection at runtime and it works with Native AOT and trimming
+- **Type-safe** - Members of type `object` are a compile error. Free-form content is represented by the typed `YamlValue`
+- **Low-allocation parsing** - `Utf8YamlReader` is a `ref struct` that works directly on UTF-8 bytes
+- **Control over the output** - Quoting, block and flow style, and which empty values are omitted
 - **Familiar API** - Similar patterns to `System.Text.Json`
 
-## YAML Compliance
+## How It Is Tested
 
-Full [YAML 1.2](https://yaml.org/spec/1.2.2/) support. Tested against the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite) (v2022-01-17).
+Every pull request runs these tests:
+
+- **YAML 1.2 conformance** - The reader is compared event by event with the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite) (v2022-01-17). 404 of its 406 cases run and pass, including those that must be rejected. The other two are variants of `ZYU8`, which the suite itself marks as skipped
+- **Real-world models** - The Kubernetes and Docker Compose models of [Aspire](https://github.com/microsoft/aspire) are read from 188 of its published snapshots and written back, and the output must be identical to the snapshot
+- **Generated code** - Round trips for the supported types, and the errors and warnings of the source generator
+
+## Known Limitations
+
+- Merge keys (`<<`) are not part of YAML 1.2 and throw a `YamlException` by default. Set [`AllowMergeKeys`](docs/serialization.md#merge-keys) to resolve them
+- A single document has to fit in memory. Streams with several documents can be read [one document at a time](docs/serialization.md#streams-with-several-documents)
 
 ## Installation
 
@@ -99,7 +104,7 @@ var options = new YamlSerializerOptions
     
     // Null handling
     IgnoreNullValues = true,        // Omit properties with null values
-    IgnoreEmptyObjects = true,      // Omit nested objects where all nullable props are null
+    IgnoreEmptyObjects = true,      // Omit nested objects without any values
     
     // Circular references
     ReferenceHandler = ReferenceHandler.IgnoreCycles,
@@ -133,6 +138,21 @@ public class Product
     [YamlPropertyOrder(2)]
     public decimal Price { get; set; }
 }
+```
+
+### Free-Form Content
+
+Use `YamlValue` where the structure is not known at compile time:
+
+```csharp
+public class Chart
+{
+    public string Name { get; set; } = "";
+    public Dictionary<string, YamlValue> Values { get; set; } = [];
+}
+
+chart.Values["replicas"] = 3;
+chart.Values["ports"] = YamlValue.Sequence(80, 443);
 ```
 
 ### Polymorphic Serialization
@@ -182,7 +202,7 @@ public class ConfigItem
 For advanced scenarios, use the low-level reader directly:
 
 ```csharp
-using Yamlify.Core;
+using Yamlify;
 
 var yaml = """
     name: John
@@ -198,7 +218,7 @@ while (reader.Read())
 
 ## Documentation
 
-- [Serialization Guide](docs/serialization.md) - Polymorphism, sibling discrimination, options, and attributes
+- [Serialization Guide](docs/serialization.md) - Polymorphism, free-form content, options, attributes, and diagnostics
 - [Architecture & Internals](docs/architecture.md) - Deep dive into parser design
 
 ## Building & Testing
@@ -219,7 +239,7 @@ git submodule update --init --recursive
 dotnet test
 ```
 
-The test suite includes the official [yaml-test-suite](https://github.com/yaml/yaml-test-suite) as a git submodule for YAML compliance testing.
+The official [yaml-test-suite](https://github.com/yaml/yaml-test-suite) is included as a git submodule.
 
 ## License
 

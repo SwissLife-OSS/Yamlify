@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Yamlify.Nodes;
 
 /// <summary>
@@ -5,117 +7,117 @@ namespace Yamlify.Nodes;
 /// </summary>
 internal sealed class YamlDocumentParser
 {
+    private const string MergeKey = "<<";
+
     private readonly Dictionary<string, YamlNode> _anchors = new();
 
-    public IEnumerable<YamlDocument> ParseDocuments(ReadOnlySpan<byte> utf8Yaml)
+    public List<YamlDocument> ParseDocuments(ReadOnlySpan<byte> utf8Yaml)
     {
         var reader = new Utf8YamlReader(utf8Yaml);
         var documents = new List<YamlDocument>();
-        
+        var document = new YamlDocument();
+
         while (reader.Read())
         {
-            if (reader.TokenType == YamlTokenType.DocumentStart ||
-                reader.TokenType == YamlTokenType.Scalar ||
-                reader.TokenType == YamlTokenType.MappingStart ||
-                reader.TokenType == YamlTokenType.SequenceStart)
+            switch (reader.TokenType)
             {
-                var doc = ParseDocument(ref reader);
-                documents.Add(doc);
+                case YamlTokenType.VersionDirective:
+                    document.Version = Encoding.UTF8.GetString(reader.ValueSpan);
+                    break;
+
+                case YamlTokenType.TagDirective:
+                    document.TagDirectives.Add(ParseTagDirective(reader.ValueSpan));
+                    break;
+
+                case YamlTokenType.DocumentStart:
+                    ParseDocument(ref reader, document);
+                    documents.Add(document);
+                    document = new YamlDocument();
+                    break;
             }
         }
-        
-        // If no documents were found but there was content, create one document
-        if (documents.Count == 0)
-        {
-            // Reset and try to parse as implicit document
-            reader = new Utf8YamlReader(utf8Yaml);
-            if (reader.Read())
-            {
-                var doc = ParseDocument(ref reader);
-                documents.Add(doc);
-            }
-        }
-        
+
         return documents;
     }
 
-    private YamlDocument ParseDocument(ref Utf8YamlReader reader)
+    private static TagDirective ParseTagDirective(ReadOnlySpan<byte> value)
     {
-        var document = new YamlDocument();
+        var handleLength = value.IndexOfAny(" \t"u8);
+        return new TagDirective(
+            Encoding.UTF8.GetString(value[..handleLength]),
+            Encoding.UTF8.GetString(value[handleLength..].TrimStart(" \t"u8)));
+    }
+
+    private void ParseDocument(ref Utf8YamlReader reader, YamlDocument document)
+    {
         _anchors.Clear();
-        
-        if (reader.TokenType == YamlTokenType.DocumentStart)
-        {
-            document.HasExplicitStart = true;
-            if (!reader.Read())
-            {
-                return document;
-            }
-        }
-        
+
+        // The value of a document token is its marker, which is empty if the document has none.
+        document.HasExplicitStart = !reader.ValueSpan.IsEmpty;
+        reader.Read();
         document.RootNode = ParseNode(ref reader);
-        
-        if (reader.TokenType == YamlTokenType.DocumentEnd)
-        {
-            document.HasExplicitEnd = true;
-        }
-        
-        return document;
+        document.HasExplicitEnd = !reader.ValueSpan.IsEmpty;
     }
 
     private YamlNode ParseNode(ref Utf8YamlReader reader)
     {
         string? anchor = null;
         string? tag = null;
-        
-        // Handle anchor and tag
-        while (reader.TokenType == YamlTokenType.Anchor || 
-               reader.TokenType == YamlTokenType.Tag)
+
+        while (reader.TokenType is YamlTokenType.Anchor or YamlTokenType.Tag)
         {
             if (reader.TokenType == YamlTokenType.Anchor)
             {
                 anchor = reader.GetString();
             }
-            else if (reader.TokenType == YamlTokenType.Tag)
+            else
             {
                 tag = reader.GetString();
             }
-            
-            if (!reader.Read())
-            {
-                break;
-            }
+
+            reader.Read();
         }
-        
+
+        if (reader.TokenType == YamlTokenType.Alias)
+        {
+            return ParseAlias(ref reader);
+        }
+
+        if (anchor is not null)
+        {
+            // An alias inside of this node must not refer to an earlier node with the same anchor.
+            _anchors.Remove(anchor);
+        }
+
         YamlNode node = reader.TokenType switch
         {
-            YamlTokenType.Scalar => ParseScalar(ref reader),
             YamlTokenType.MappingStart => ParseMapping(ref reader),
             YamlTokenType.SequenceStart => ParseSequence(ref reader),
-            YamlTokenType.Alias => ParseAlias(ref reader),
-            _ => new YamlScalarNode(null)
+            _ => ParseScalar(ref reader)
         };
-        
+
         node.Anchor = anchor;
         node.Tag = tag;
-        
-        if (anchor != null)
+
+        if (anchor is not null)
         {
-            _anchors[anchor] = node;
+            // A node inside of this one that uses the same anchor starts later and therefore takes precedence.
+            _anchors.TryAdd(anchor, node);
         }
-        
+
         return node;
     }
 
-    private YamlScalarNode ParseScalar(ref Utf8YamlReader reader)
+    private static YamlScalarNode ParseScalar(ref Utf8YamlReader reader)
     {
         var node = new YamlScalarNode(reader.GetString())
         {
+            Style = reader.ScalarStyle,
             Start = reader.TokenStart,
             End = reader.Position
         };
-        
-        reader.Read(); // Move past scalar
+
+        reader.Read();
         return node;
     }
 
@@ -123,22 +125,33 @@ internal sealed class YamlDocumentParser
     {
         var node = new YamlMappingNode
         {
+            Style = reader.CollectionStyle,
             Start = reader.TokenStart
         };
-        
-        reader.Read(); // Move past MappingStart
-        
-        while (reader.TokenType != YamlTokenType.MappingEnd &&
-               reader.TokenType != YamlTokenType.None)
+        var indexes = new Dictionary<string, int>();
+
+        reader.Read();
+
+        while (reader.TokenType != YamlTokenType.MappingEnd)
         {
             var key = ParseNode(ref reader);
             var value = ParseNode(ref reader);
+
+            // The last value of a duplicate key wins. Merge keys are kept, because each one adds other entries.
+            if (key is YamlScalarNode { Value: { } name }
+                && name != MergeKey
+                && !indexes.TryAdd(name, node.Count))
+            {
+                node.SetValueAt(indexes[name], value);
+                continue;
+            }
+
             node.Add(key, value);
         }
-        
+
         node.End = reader.Position;
-        reader.Read(); // Move past MappingEnd
-        
+        reader.Read();
+
         return node;
     }
 
@@ -146,41 +159,39 @@ internal sealed class YamlDocumentParser
     {
         var node = new YamlSequenceNode
         {
+            Style = reader.CollectionStyle,
             Start = reader.TokenStart
         };
-        
-        reader.Read(); // Move past SequenceStart
-        
-        while (reader.TokenType != YamlTokenType.SequenceEnd &&
-               reader.TokenType != YamlTokenType.None)
+
+        reader.Read();
+
+        while (reader.TokenType != YamlTokenType.SequenceEnd)
         {
-            var item = ParseNode(ref reader);
-            node.Add(item);
+            node.Add(ParseNode(ref reader));
         }
-        
+
         node.End = reader.Position;
-        reader.Read(); // Move past SequenceEnd
-        
+        reader.Read();
+
         return node;
     }
 
     private YamlNode ParseAlias(ref Utf8YamlReader reader)
     {
-        var aliasName = reader.GetString() ?? "";
-        
-        if (_anchors.TryGetValue(aliasName, out var referencedNode))
+        var name = reader.GetString()!;
+
+        // The node is shared rather than copied, because copies of nested aliases grow exponentially.
+        // An alias to a node that is still open stays an alias, so a loaded document never contains a cycle.
+        if (!_anchors.TryGetValue(name, out var node))
         {
-            reader.Read();
-            return referencedNode.DeepClone();
+            node = new YamlAliasNode(name)
+            {
+                Start = reader.TokenStart,
+                End = reader.Position
+            };
         }
-        
-        var aliasNode = new YamlAliasNode(aliasName)
-        {
-            Start = reader.TokenStart,
-            End = reader.Position
-        };
-        
+
         reader.Read();
-        return aliasNode;
+        return node;
     }
 }

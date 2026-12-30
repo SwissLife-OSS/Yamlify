@@ -41,10 +41,36 @@ public sealed class YamlWriterOptions
     public int MaxLineLength { get; init; } = 80;
 
     /// <summary>
-    /// Gets or sets the preferred scalar style for strings.
+    /// Gets or sets the preferred scalar style for string values. Mapping keys are not affected.
     /// Default is <see cref="ScalarStyle.Any"/> (auto-detect).
+    /// A quoted style is used instead for values that cannot be represented in the preferred style.
     /// </summary>
     public ScalarStyle DefaultScalarStyle { get; init; } = ScalarStyle.Any;
+
+    /// <summary>
+    /// Gets or sets a callback that chooses the style of individual string values.
+    /// It takes precedence over <see cref="DefaultScalarStyle"/>. It is not called for mapping keys
+    /// or for values that are written with an explicit style.
+    /// </summary>
+    public ScalarStyleSelector? ScalarStyleSelector { get; init; }
+
+    /// <summary>
+    /// Gets or sets the line break, either "\n" or "\r\n". Default is "\n".
+    /// </summary>
+    /// <exception cref="ArgumentException">The value is neither "\n" nor "\r\n".</exception>
+    public string NewLine
+    {
+        get;
+        init => field = value is "\n" or "\r\n"
+            ? value
+            : throw new ArgumentException("The line break must be \"\\n\" or \"\\r\\n\".", nameof(value));
+    } = "\n";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="double"/> and <see cref="float"/> values without a
+    /// fraction are written with a decimal point, as in <c>1.0</c>. Default is false.
+    /// </summary>
+    public bool AlwaysWriteDecimalPoint { get; init; }
 
     /// <summary>
     /// Gets or sets a value indicating whether to ignore null values in mappings.

@@ -1,5 +1,5 @@
 using System.Buffers;
-using System.Text;
+using Yamlify.Nodes;
 
 namespace Yamlify;
 
@@ -11,26 +11,31 @@ namespace Yamlify;
 /// This writer writes directly to an <see cref="IBufferWriter{T}"/> for optimal performance.
 /// </para>
 /// <para>
-/// The writer produces YAML 1.2 compliant output.
+/// The writer produces YAML 1.2 compliant output, except for values that are written with
+/// <see cref="ScalarStyle.Verbatim"/>.
 /// </para>
 /// </remarks>
-public sealed class Utf8YamlWriter : IDisposable
+public sealed partial class Utf8YamlWriter : IDisposable
 {
+    // YAML limits a key without the "? " indicator to 1024 characters. An escape sequence takes up to six.
+    private const int MaxImplicitKeyLength = 1024;
+    private const int MaxEscapeLength = 6;
+
     private readonly IBufferWriter<byte> _output;
     private readonly YamlWriterOptions _options;
     private readonly bool _ownsOutput;
-    
-    private int _currentDepth;
-    private bool _needsNewLine;
-    private bool _inFlowContext;
-    private bool _afterPropertyName; // True if we just wrote a property name and need a value
-    private bool _afterSequenceEntry; // True if we just wrote "- " and the first property should not be indented
+    private readonly int _indentSize;
+
+    private WriterFrame[] _frames = new WriterFrame[8];
+    private int _depth;
+    private LineState _line;
+    private bool _streamStarted;
+    private bool _documentStarted;
+    private bool _needsDocumentMarker;
+    private bool _nodeStarted;
+    private bool _commentOpen;
     private long _bytesWritten;
     private bool _isDisposed;
-    
-    // State tracking for proper formatting
-    private WriterState _state;
-    private readonly Stack<ContainerInfo> _containerStack;
 
     /// <summary>
     /// Gets the number of bytes written so far.
@@ -40,7 +45,7 @@ public sealed class Utf8YamlWriter : IDisposable
     /// <summary>
     /// Gets the current depth of nesting.
     /// </summary>
-    public int CurrentDepth => _currentDepth;
+    public int CurrentDepth => _depth;
 
     /// <summary>
     /// Gets the options used by this writer.
@@ -56,16 +61,7 @@ public sealed class Utf8YamlWriter : IDisposable
     {
         _output = output ?? throw new ArgumentNullException(nameof(output));
         _options = options ?? YamlWriterOptions.Default;
-        _ownsOutput = false;
-        _currentDepth = 0;
-        _needsNewLine = false;
-        _inFlowContext = false;
-        _afterPropertyName = false;
-        _afterSequenceEntry = false;
-        _bytesWritten = 0;
-        _isDisposed = false;
-        _state = WriterState.Initial;
-        _containerStack = new Stack<ContainerInfo>();
+        _indentSize = Math.Max(1, _options.IndentSize);
     }
 
     /// <summary>
@@ -84,60 +80,87 @@ public sealed class Utf8YamlWriter : IDisposable
     /// </summary>
     public void WriteStreamStart()
     {
+        if (_streamStarted)
+        {
+            return;
+        }
+
+        _streamStarted = true;
+
         if (_options.EmitYamlDirective)
         {
             WriteRaw("%YAML 1.2"u8);
             WriteNewLine();
+            _needsDocumentMarker = true;
         }
-        _state = WriterState.InStream;
     }
 
     /// <summary>
     /// Writes the YAML stream end.
     /// </summary>
-    public void WriteStreamEnd()
-    {
-        Flush();
-        _state = WriterState.Finished;
-    }
+    public void WriteStreamEnd() => Flush();
 
     /// <summary>
     /// Writes a document start marker (---).
     /// </summary>
-    public void WriteDocumentStart()
+    /// <remarks>
+    /// The marker is omitted for the first document unless <see cref="YamlWriterOptions.EmitDocumentMarkers"/>
+    /// or <see cref="YamlWriterOptions.EmitYamlDirective"/> is set.
+    /// </remarks>
+    public void WriteDocumentStart() => WriteDocumentStart(version: null, tagDirectives: [], isExplicit: false);
+
+    internal void WriteDocumentStart(string? version, IList<TagDirective> tagDirectives, bool isExplicit)
     {
         EnsureStreamStarted();
-        
-        if (_options.EmitDocumentMarkers)
+
+        if (version is not null)
         {
-            if (_needsNewLine)
+            WriteDirective("%YAML "u8, version);
+        }
+
+        foreach (var (handle, prefix) in tagDirectives)
+        {
+            WriteDirective("%TAG "u8, $"{handle} {prefix}");
+        }
+
+        if (isExplicit || _options.EmitDocumentMarkers || _needsDocumentMarker || _documentStarted)
+        {
+            if (_line != LineState.Start)
             {
                 WriteNewLine();
             }
+
             WriteRaw("---"u8);
-            _needsNewLine = true;
+            _line = LineState.NeedsSpace;
         }
-        
-        _state = WriterState.InDocument;
+
+        _documentStarted = true;
+        _needsDocumentMarker = false;
     }
 
     /// <summary>
     /// Writes a document end marker (...).
     /// </summary>
-    public void WriteDocumentEnd()
+    /// <remarks>
+    /// The marker is only written if <see cref="YamlWriterOptions.EmitDocumentMarkers"/> is set.
+    /// </remarks>
+    public void WriteDocumentEnd() => WriteDocumentEnd(isExplicit: false);
+
+    internal void WriteDocumentEnd(bool isExplicit)
     {
-        if (_needsNewLine)
+        if (_line != LineState.Start)
         {
             WriteNewLine();
         }
-        
-        if (_options.EmitDocumentMarkers)
+
+        if (isExplicit || _options.EmitDocumentMarkers)
         {
             WriteRaw("..."u8);
             WriteNewLine();
         }
-        
-        _state = WriterState.InStream;
+
+        _documentStarted = false;
+        _needsDocumentMarker = true;
     }
 
     /// <summary>
@@ -145,329 +168,94 @@ public sealed class Utf8YamlWriter : IDisposable
     /// </summary>
     /// <param name="style">The collection style to use.</param>
     public void WriteMappingStart(CollectionStyle style = CollectionStyle.Block)
-    {
-        EnsureDocumentStarted();
-        
-        // Clear afterPropertyName flag - nested containers don't need a space
-        _afterPropertyName = false;
-        
-        // Track if we're starting a mapping directly after a sequence entry
-        bool afterSequenceEntry = false;
-        
-        // If we're inside a block sequence, emit the "- " prefix first
-        if (!_inFlowContext && _containerStack.Count > 0 && 
-            _containerStack.Peek().Type == ContainerType.BlockSequence)
-        {
-            WriteBlockSequenceEntry();
-            afterSequenceEntry = true;
-        }
-        else
-        {
-            WriteIndentIfNeeded();
-        }
-
-        if (style == CollectionStyle.Flow || _options.PreferFlowStyle)
-        {
-            WriteRaw((byte)'{');
-            _inFlowContext = true;
-            _containerStack.Push(new ContainerInfo(ContainerType.FlowMapping, _currentDepth, true));
-        }
-        else
-        {
-            _containerStack.Push(new ContainerInfo(ContainerType.BlockMapping, _currentDepth, true));
-            // Only set needsNewLine if we're not at the root level AND not after a sequence entry
-            // At root level, the first property should start immediately without a leading newline
-            // After a sequence entry (- ), the first property should follow on the same line:
-            //   - name: value
-            if (_currentDepth > 0 && !afterSequenceEntry)
-            {
-                _needsNewLine = true;
-            }
-        }
-        
-        _currentDepth++;
-    }
+        => StartCollection(isMapping: true, style);
 
     /// <summary>
     /// Writes the end of a mapping.
     /// </summary>
-    public void WriteMappingEnd()
-    {
-        _currentDepth--;
-        
-        if (_containerStack.TryPop(out var container))
-        {
-            if (container.Type == ContainerType.FlowMapping)
-            {
-                WriteRaw((byte)'}');
-                _inFlowContext = _containerStack.Count > 0 && 
-                    _containerStack.Peek().Type is ContainerType.FlowMapping or ContainerType.FlowSequence;
-                
-                // If we're returning to block context, signal that a newline is needed
-                if (!_inFlowContext)
-                {
-                    _needsNewLine = true;
-                }
-            }
-        }
-    }
+    /// <exception cref="InvalidOperationException">The innermost open collection is not a mapping.</exception>
+    public void WriteMappingEnd() => EndCollection(isMapping: true);
 
     /// <summary>
     /// Writes the start of a sequence (block style by default).
     /// </summary>
     /// <param name="style">The collection style to use.</param>
     public void WriteSequenceStart(CollectionStyle style = CollectionStyle.Block)
-    {
-        EnsureDocumentStarted();
-        
-        // For flow sequences after a property name, add a space first (e.g., "key: []")
-        var needsSpaceBeforeFlow = _afterPropertyName && (style == CollectionStyle.Flow || _options.PreferFlowStyle);
-        
-        // Clear afterPropertyName flag - nested containers don't need a space
-        _afterPropertyName = false;
-        
-        // If we're inside a block sequence, emit the "- " prefix first
-        if (!_inFlowContext && _containerStack.Count > 0 && 
-            _containerStack.Peek().Type == ContainerType.BlockSequence)
-        {
-            WriteBlockSequenceEntry();
-        }
-        else
-        {
-            WriteIndentIfNeeded();
-        }
-
-        if (style == CollectionStyle.Flow || _options.PreferFlowStyle)
-        {
-            if (needsSpaceBeforeFlow)
-            {
-                WriteRaw((byte)' ');
-            }
-            WriteRaw((byte)'[');
-            _inFlowContext = true;
-            _containerStack.Push(new ContainerInfo(ContainerType.FlowSequence, _currentDepth, true));
-        }
-        else
-        {
-            _containerStack.Push(new ContainerInfo(ContainerType.BlockSequence, _currentDepth, true));
-            _needsNewLine = true;
-        }
-        
-        // For block sequences with IndentSequenceItems = false (compact style),
-        // don't increment depth since items are at the same level as the parent key.
-        // The mapping inside will still increment depth for its properties.
-        if (_inFlowContext || _options.IndentSequenceItems)
-        {
-            _currentDepth++;
-        }
-    }
+        => StartCollection(isMapping: false, style);
 
     /// <summary>
     /// Writes the end of a sequence.
     /// </summary>
-    public void WriteSequenceEnd()
-    {
-        if (_containerStack.TryPop(out var container))
-        {
-            // Only decrement depth if we incremented it in WriteSequenceStart
-            // For compact block sequences, we didn't increment
-            var wasFlowSequence = container.Type == ContainerType.FlowSequence;
-            if (wasFlowSequence || _options.IndentSequenceItems)
-            {
-                _currentDepth--;
-            }
-            
-            if (wasFlowSequence)
-            {
-                WriteRaw((byte)']');
-                _inFlowContext = _containerStack.Count > 0 && 
-                    _containerStack.Peek().Type is ContainerType.FlowMapping or ContainerType.FlowSequence;
-                
-                // If we're returning to block context, signal that a newline is needed
-                if (!_inFlowContext)
-                {
-                    _needsNewLine = true;
-                }
-            }
-        }
-    }
+    /// <exception cref="InvalidOperationException">The innermost open collection is not a sequence.</exception>
+    public void WriteSequenceEnd() => EndCollection(isMapping: false);
 
     /// <summary>
     /// Writes a mapping key property name.
     /// </summary>
     /// <param name="propertyName">The property name.</param>
-    public void WritePropertyName(string propertyName)
-    {
-        WritePropertyName(propertyName.AsSpan());
-    }
+    public void WritePropertyName(string propertyName) => WritePropertyName(propertyName.AsSpan(), ScalarStyle.Any);
 
     /// <summary>
     /// Writes a mapping key property name.
     /// </summary>
     /// <param name="propertyName">The property name.</param>
-    public void WritePropertyName(ReadOnlySpan<char> propertyName)
-    {
-        if (_inFlowContext)
-        {
-            if (!IsFirstInContainer())
-            {
-                WriteRaw(", "u8);
-            }
-            WriteScalarValue(propertyName);
-            WriteRaw(": "u8);
-        }
-        else
-        {
-            WriteBlockMappingKey();
-            WriteScalarValue(propertyName);
-            WriteRaw((byte)':');
-            _afterPropertyName = true; // Signal that we're expecting a value next
-            // Don't write trailing space here - scalar values will add it if needed
-            // This allows block containers to start on the next line without a trailing space
-        }
-        
-        SetNotFirstInContainer();
-    }
+    public void WritePropertyName(ReadOnlySpan<char> propertyName) => WritePropertyName(propertyName, ScalarStyle.Any);
 
     /// <summary>
-    /// Writes a null value.
+    /// Writes a mapping key property name in the given style.
     /// </summary>
-    public void WriteNull()
+    /// <param name="propertyName">The property name.</param>
+    /// <param name="style">
+    /// The style to use. Block styles are treated as <see cref="ScalarStyle.Any"/>, and a quoted style is used
+    /// instead if the name cannot be represented in the given style.
+    /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// The innermost open collection is not a mapping, or an anchor or tag was written before the name.
+    /// </exception>
+    public void WritePropertyName(ReadOnlySpan<char> propertyName, ScalarStyle style)
     {
-        WriteScalarPrelude();
-        WriteRaw("null"u8);
-        WriteScalarPostlude();
-    }
-
-    /// <summary>
-    /// Writes a boolean value.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteBoolean(bool value)
-    {
-        WriteScalarPrelude();
-        WriteRaw(value ? "true"u8 : "false"u8);
-        WriteScalarPostlude();
-    }
-
-    /// <summary>
-    /// Writes an integer value.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteNumber(int value)
-    {
-        WriteScalarPrelude();
-        Span<byte> buffer = stackalloc byte[11]; // Max length for int32
-        if (Utf8Formatter.TryFormat(value, buffer, out int bytesWritten))
+        if (_depth == 0 || !_frames[_depth - 1].IsMapping)
         {
-            WriteRaw(buffer[..bytesWritten]);
+            throw new InvalidOperationException("A property name can only be written inside a mapping.");
         }
-        WriteScalarPostlude();
-    }
 
-    /// <summary>
-    /// Writes a long integer value.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteNumber(long value)
-    {
-        WriteScalarPrelude();
-        Span<byte> buffer = stackalloc byte[20]; // Max length for int64
-        if (Utf8Formatter.TryFormat(value, buffer, out int bytesWritten))
+        if (_nodeStarted)
         {
-            WriteRaw(buffer[..bytesWritten]);
+            throw new InvalidOperationException(
+                $"An anchor or tag cannot be applied to a property name. Use {nameof(WriteString)} to write the key.");
         }
-        WriteScalarPostlude();
-    }
 
-    /// <summary>
-    /// Writes a double-precision floating-point value.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteNumber(double value)
-    {
-        WriteScalarPrelude();
-        
-        if (double.IsPositiveInfinity(value))
-        {
-            WriteRaw(".inf"u8);
-        }
-        else if (double.IsNegativeInfinity(value))
-        {
-            WriteRaw("-.inf"u8);
-        }
-        else if (double.IsNaN(value))
-        {
-            WriteRaw(".nan"u8);
-        }
-        else
-        {
-            Span<byte> buffer = stackalloc byte[32];
-            if (Utf8Formatter.TryFormat(value, buffer, out int bytesWritten))
-            {
-                WriteRaw(buffer[..bytesWritten]);
-            }
-        }
-        
-        WriteScalarPostlude();
-    }
+        var resolved = ResolveInlineStyle(propertyName, style);
+        var maxLength = resolved == ScalarStyle.DoubleQuoted
+            ? MaxImplicitKeyLength / MaxEscapeLength
+            : MaxImplicitKeyLength / 2;
 
-    /// <summary>
-    /// Writes a string value with automatic quoting if necessary.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteString(string? value)
-    {
-        if (value is null)
+        if (propertyName.Length > maxLength)
         {
-            WriteNull();
-            return;
-        }
-        
-        WriteString(value.AsSpan());
-    }
-
-    /// <summary>
-    /// Writes a string value with automatic quoting if necessary.
-    /// </summary>
-    /// <param name="value">The value to write.</param>
-    public void WriteString(ReadOnlySpan<char> value)
-    {
-        WriteScalarPrelude();
-
-        // Handle block scalar case specially
-        if (!_inFlowContext && ContainsNewline(value) &&
-            (_options.DefaultScalarStyle is ScalarStyle.Any or ScalarStyle.Literal))
-        {
-            WriteLiteralScalarValue(value);
-            SetNotFirstInContainer();
-            
-            // For block scalars:
-            // - If string ends with newline (clip/keep), we already wrote the newline
-            //   as part of the content, so don't set _needsNewLine
-            // - If string doesn't end with newline (strip), we need a newline before
-            //   the next property
-            bool endsWithNewline = value.Length > 0 && value[^1] == '\n';
-            if (!endsWithNewline)
-            {
-                _needsNewLine = true;
-            }
+            BeginNode();
+            WriteInlineScalar(propertyName, resolved);
+            _line = LineState.Complete;
             return;
         }
 
-        WriteScalarValue(value);
-        WriteScalarPostlude();
+        ref var frame = ref _frames[_depth - 1];
+        WriteEntrySeparator(ref frame);
+        frame.ExpectsValue = true;
+        frame.HasExplicitKey = false;
+
+        WriteInlineScalar(propertyName, resolved);
+        WriteRaw((byte)':');
+        _line = LineState.NeedsSpace;
     }
 
     /// <summary>
-    /// Writes an anchor definition.
+    /// Writes an anchor definition for the next node.
     /// </summary>
     /// <param name="anchorName">The anchor name.</param>
     public void WriteAnchor(string anchorName)
     {
-        WriteRaw((byte)'&');
-        WriteRaw(Encoding.UTF8.GetBytes(anchorName));
-        WriteRaw((byte)' ');
+        ArgumentException.ThrowIfNullOrEmpty(anchorName);
+        WriteProperty((byte)'&', anchorName);
     }
 
     /// <summary>
@@ -476,68 +264,65 @@ public sealed class Utf8YamlWriter : IDisposable
     /// <param name="anchorName">The anchor name to reference.</param>
     public void WriteAlias(string anchorName)
     {
-        WriteScalarPrelude();
-        WriteRaw((byte)'*');
-        WriteRaw(Encoding.UTF8.GetBytes(anchorName));
-        WriteScalarPostlude();
+        ArgumentException.ThrowIfNullOrEmpty(anchorName);
+        WriteProperty((byte)'*', anchorName);
+        _nodeStarted = false;
+
+        // An alias name can contain ':', so a following "key: " or "," indicator must not touch it.
+        _line = LineState.Complete;
     }
 
     /// <summary>
-    /// Writes a tag.
+    /// Writes a tag for the next node.
     /// </summary>
-    /// <param name="tag">The tag to write.</param>
+    /// <param name="tag">
+    /// The tag to write: a resolved tag such as <c>tag:yaml.org,2002:str</c>, a shorthand such as <c>!!str</c>
+    /// or <c>!local</c>, or the name of a local tag without the leading exclamation mark.
+    /// </param>
     public void WriteTag(string tag)
     {
-        WriteRaw((byte)'!');
-        WriteRaw(Encoding.UTF8.GetBytes(tag));
-        WriteRaw((byte)' ');
+        ArgumentException.ThrowIfNullOrEmpty(tag);
+        BeginNode();
+        WriteInlineSeparator();
+        WriteTagText(tag);
+        _line = LineState.NeedsSpace;
+        _nodeStarted = true;
     }
 
     /// <summary>
-    /// Writes a comment.
+    /// Writes a comment. A text with several lines is written as several comments.
     /// </summary>
     /// <param name="comment">The comment text.</param>
     public void WriteComment(string comment)
     {
-        WriteRaw(" # "u8);
-        WriteRaw(Encoding.UTF8.GetBytes(comment));
-    }
+        ArgumentNullException.ThrowIfNull(comment);
+        EnsureStreamStarted();
 
-    /// <summary>
-    /// Writes a literal block scalar.
-    /// </summary>
-    /// <param name="value">The multi-line string value.</param>
-    public void WriteLiteralScalar(string value)
-    {
-        WriteScalarPrelude();
-        WriteRaw((byte)'|');
-        WriteNewLine();
-        
-        var lines = value.Split('\n');
-        foreach (var line in lines)
+        foreach (var line in comment.AsSpan().EnumerateLines())
         {
-            WriteIndent(_currentDepth);
-            WriteRaw(Encoding.UTF8.GetBytes(line.TrimEnd('\r')));
-            WriteNewLine();
-        }
-    }
+            var ownLine = _line == LineState.Start;
 
-    /// <summary>
-    /// Writes a folded block scalar.
-    /// </summary>
-    /// <param name="value">The multi-line string value.</param>
-    public void WriteFoldedScalar(string value)
-    {
-        WriteScalarPrelude();
-        WriteRaw((byte)'>');
-        WriteNewLine();
-        
-        var lines = value.Split('\n');
-        foreach (var line in lines)
-        {
-            WriteIndent(_currentDepth);
-            WriteRaw(Encoding.UTF8.GetBytes(line.TrimEnd('\r')));
-            WriteNewLine();
+            if (ownLine)
+            {
+                WriteIndent(_depth == 0 ? 0 : _frames[_depth - 1].Indent);
+            }
+            else if (!CloseComment())
+            {
+                WriteRaw((byte)' ');
+            }
+
+            WriteRaw("# "u8);
+            WriteText(line);
+
+            if (ownLine)
+            {
+                WriteNewLine();
+                continue;
+            }
+
+            // The node that follows continues on the next line.
+            _commentOpen = true;
+            _line = LineState.Complete;
         }
     }
 
@@ -546,9 +331,9 @@ public sealed class Utf8YamlWriter : IDisposable
     /// </summary>
     public void Flush()
     {
-        if (_output is StreamBufferWriter sbw)
+        if (_output is StreamBufferWriter streamWriter)
         {
-            sbw.Flush();
+            streamWriter.Flush();
         }
     }
 
@@ -557,326 +342,49 @@ public sealed class Utf8YamlWriter : IDisposable
     /// </summary>
     public void Reset()
     {
-        _currentDepth = 0;
-        _needsNewLine = false;
-        _inFlowContext = false;
-        _afterPropertyName = false;
-        _afterSequenceEntry = false;
+        _depth = 0;
+        _line = LineState.Start;
+        _streamStarted = false;
+        _documentStarted = false;
+        _needsDocumentMarker = false;
+        _nodeStarted = false;
+        _commentOpen = false;
         _bytesWritten = 0;
-        _state = WriterState.Initial;
-        _containerStack.Clear();
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
-        if (_isDisposed) return;
-        
+        if (_isDisposed)
+        {
+            return;
+        }
+
         Flush();
-        
+
         if (_ownsOutput && _output is IDisposable disposable)
         {
             disposable.Dispose();
         }
-        
+
         _isDisposed = true;
     }
 
-    // Helper methods
-
-    private void EnsureStreamStarted()
+    private void WriteDirective(ReadOnlySpan<byte> name, string value)
     {
-        if (_state == WriterState.Initial)
-        {
-            WriteStreamStart();
-        }
-    }
-
-    private void EnsureDocumentStarted()
-    {
-        EnsureStreamStarted();
-        
-        if (_state == WriterState.InStream)
-        {
-            WriteDocumentStart();
-        }
-    }
-
-    private void WriteIndentIfNeeded()
-    {
-        if (_needsNewLine && !_inFlowContext)
-        {
-            WriteNewLine();
-            WriteIndent(_currentDepth);
-            _needsNewLine = false;
-        }
-    }
-
-    private void WriteBlockMappingKey()
-    {
-        if (_needsNewLine)
-        {
-            WriteNewLine();
-        }
-        
-        // If we just wrote "- " for a sequence entry, skip indentation for the first property
-        // This gives us "- name: value" instead of "-     name: value"
-        if (_afterSequenceEntry)
-        {
-            _afterSequenceEntry = false;
-            _needsNewLine = false;
-            return;
-        }
-        
-        // Indent based on depth-1 since depth was incremented when entering the container
-        // At root level (depth 1), this results in 0 indentation which is correct
-        if (_currentDepth > 1)
-        {
-            WriteIndent(_currentDepth - 1);
-        }
-        _needsNewLine = false;
-    }
-
-    private void WriteBlockSequenceEntry()
-    {
-        if (_needsNewLine)
-        {
-            WriteNewLine();
-        }
-        // For indented style, depth was incremented so use depth-1.
-        // For compact style, depth was NOT incremented so use depth-1 as well.
-        // In both cases, depth-1 gives us the correct indent level:
-        // - Indented: sequence at depth 2 → dash at depth 1 (indented from parent)
-        // - Compact: sequence at depth 1 → dash at depth 0 (same level as parent)
-        var indentDepth = _currentDepth - 1;
-        if (indentDepth > 0)
-        {
-            WriteIndent(indentDepth);
-        }
-        WriteRaw("- "u8);
-        _needsNewLine = false;
-        _afterSequenceEntry = true; // Signal that the next property should not be indented
-    }
-
-    private void WriteScalarPrelude()
-    {
-        if (_inFlowContext)
-        {
-            if (!IsFirstInContainer())
-            {
-                WriteRaw(", "u8);
-            }
-        }
-        else if (_containerStack.Count > 0 && 
-                 _containerStack.Peek().Type == ContainerType.BlockSequence)
-        {
-            WriteBlockSequenceEntry();
-            // For scalars, reset the flag since we're not entering a mapping
-            _afterSequenceEntry = false;
-        }
-        else if (_afterPropertyName)
-        {
-            // Add space between colon and scalar value in block mapping context
-            WriteRaw((byte)' ');
-            _afterPropertyName = false;
-        }
-    }
-
-    private void WriteScalarPostlude()
-    {
-        SetNotFirstInContainer();
-        if (!_inFlowContext)
-        {
-            _needsNewLine = true;
-        }
-    }
-
-    private void WriteScalarValue(ReadOnlySpan<char> value)
-    {
-        if (value.IsEmpty)
-        {
-            WriteRaw("''"u8);
-            return;
-        }
-
-        // Note: Block scalar handling has been moved to WriteString to properly
-        // skip the postlude (which sets _needsNewLine = true). Block scalars
-        // already end with a newline, so we don't want an additional one.
-
-        // Determine if quoting is needed
-        bool needsQuoting = NeedsQuoting(value);
-
-        if (needsQuoting)
-        {
-            WriteRaw((byte)'\'');
-            Span<byte> charBuffer = stackalloc byte[4];
-            foreach (char c in value)
-            {
-                if (c == '\'')
-                {
-                    WriteRaw("''"u8); // Escape single quote
-                }
-                else
-                {
-                    var chars = new ReadOnlySpan<char>(in c);
-                    int byteCount = Encoding.UTF8.GetBytes(chars, charBuffer);
-                    WriteRaw(charBuffer[..byteCount]);
-                }
-            }
-            WriteRaw((byte)'\'');
-        }
-        else
-        {
-            WriteRaw(Encoding.UTF8.GetBytes(value.ToArray()));
-        }
-    }
-
-    private static bool ContainsNewline(ReadOnlySpan<char> value)
-    {
-        foreach (char c in value)
-        {
-            if (c == '\n')
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void WriteLiteralScalarValue(ReadOnlySpan<char> value)
-    {
-        // Determine the chomping indicator based on trailing newlines
-        // - No indicator (clip): single trailing newline is kept, additional ones are stripped
-        // - '-' (strip): all trailing newlines are stripped
-        // - '+' (keep): all trailing newlines are preserved
-        bool endsWithNewline = value.Length > 0 && value[^1] == '\n';
-        bool hasMultipleTrailingNewlines = value.Length > 1 && value[^1] == '\n' &&
-            (value[^2] == '\n' || (value[^2] == '\r' && value.Length > 2 && value[^3] == '\n'));
-
-        WriteRaw((byte)'|');
-        if (!endsWithNewline)
-        {
-            WriteRaw((byte)'-'); // Strip chomping - no trailing newline
-        }
-        else if (hasMultipleTrailingNewlines)
-        {
-            WriteRaw((byte)'+'); // Keep chomping - preserve multiple trailing newlines
-        }
-        // Otherwise, default clip chomping (single trailing newline)
+        WriteRaw(name);
+        WriteText(value);
         WriteNewLine();
-
-        // Split the value into lines and write each with proper indentation
-        int start = 0;
-        for (int i = 0; i < value.Length; i++)
-        {
-            if (value[i] == '\n')
-            {
-                WriteIndent(_currentDepth);
-                var line = value[start..i];
-                // Remove trailing \r if present (handle \r\n)
-                if (line.Length > 0 && line[^1] == '\r')
-                {
-                    line = line[..^1];
-                }
-                WriteRaw(Encoding.UTF8.GetBytes(line.ToArray()));
-                WriteNewLine();
-                start = i + 1;
-            }
-        }
-
-        // Write the last line if there's content after the last newline
-        if (start < value.Length)
-        {
-            var lastLine = value[start..];
-            // Remove trailing \r if present
-            if (lastLine.Length > 0 && lastLine[^1] == '\r')
-            {
-                lastLine = lastLine[..^1];
-            }
-            if (lastLine.Length > 0)
-            {
-                WriteIndent(_currentDepth);
-                WriteRaw(Encoding.UTF8.GetBytes(lastLine.ToArray()));
-                // Note: No WriteNewLine() here - the next property will start on a new line anyway
-                // For strip chomping, we explicitly don't want a trailing newline in the content
-                // For clip/keep, trailing newlines are handled by the newlines in the original value
-            }
-        }
+        _needsDocumentMarker = true;
     }
 
-    private static bool NeedsQuoting(ReadOnlySpan<char> value)
+    private void WriteProperty(byte indicator, string name)
     {
-        if (value.IsEmpty) return true;
-        
-        char first = value[0];
-        
-        // Check for indicators that require quoting
-        if (first is '-' or '?' or ':' or ',' or '[' or ']' or '{' or '}' 
-            or '#' or '&' or '*' or '!' or '|' or '>' or '\'' or '"' 
-            or '%' or '@' or '`')
-        {
-            return true;
-        }
-        
-        // Check for special values
-        if (value.SequenceEqual("null") || value.SequenceEqual("true") || 
-            value.SequenceEqual("false") || value.SequenceEqual("~"))
-        {
-            return true;
-        }
-        
-        // Check for problematic characters within the string
-        foreach (char c in value)
-        {
-            if (c is ':' or '#' or '\n' or '\r')
-            {
-                return true;
-            }
-        }
-        
-        return false;
-    }
-
-    private void WriteIndent(int depth)
-    {
-        int spaces = depth * _options.IndentSize;
-        Span<byte> indent = stackalloc byte[spaces];
-        indent.Fill((byte)' ');
-        WriteRaw(indent);
-    }
-
-    private void WriteNewLine()
-    {
-        WriteRaw((byte)'\n');
-    }
-
-    private void WriteRaw(byte b)
-    {
-        var span = _output.GetSpan(1);
-        span[0] = b;
-        _output.Advance(1);
-        _bytesWritten++;
-    }
-
-    private void WriteRaw(ReadOnlySpan<byte> bytes)
-    {
-        var span = _output.GetSpan(bytes.Length);
-        bytes.CopyTo(span);
-        _output.Advance(bytes.Length);
-        _bytesWritten += bytes.Length;
-    }
-
-    private bool IsFirstInContainer()
-    {
-        return _containerStack.Count > 0 && _containerStack.Peek().IsFirst;
-    }
-
-    private void SetNotFirstInContainer()
-    {
-        if (_containerStack.Count > 0)
-        {
-            var container = _containerStack.Pop();
-            _containerStack.Push(container with { IsFirst = false });
-        }
+        BeginNode();
+        WriteInlineSeparator();
+        WriteRaw(indicator);
+        WriteText(name);
+        _line = LineState.NeedsSpace;
+        _nodeStarted = true;
     }
 }

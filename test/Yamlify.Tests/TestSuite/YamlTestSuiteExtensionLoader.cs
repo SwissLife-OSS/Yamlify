@@ -72,16 +72,7 @@ public static class YamlTestSuiteExtensionLoader
         var fileName = Path.GetFileNameWithoutExtension(filePath);
         var content = File.ReadAllText(filePath);
         
-        List<YamlTestCaseRaw>? testCases;
-        try
-        {
-            testCases = YamlSerializer.Deserialize<List<YamlTestCaseRaw>>(content, SerializerOptions);
-        }
-        catch
-        {
-            // If deserialization fails, skip this file
-            yield break;
-        }
+        var testCases = YamlSerializer.Deserialize<List<YamlTestCaseRaw>>(content, SerializerOptions);
         
         if (testCases == null)
         {

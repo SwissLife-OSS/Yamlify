@@ -260,9 +260,9 @@ public class WriterFormattingTests
         
         writer.WriteMappingStart();
         writer.WritePropertyName("first");
-        writer.WriteString("1");
+        writer.WriteNumber(1);
         writer.WritePropertyName("second");
-        writer.WriteString("2");
+        writer.WriteNumber(2);
         writer.WriteMappingEnd();
         writer.Flush();
         

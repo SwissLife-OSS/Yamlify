@@ -1,3 +1,5 @@
+using Yamlify.Schema;
+
 namespace Yamlify.Nodes;
 
 /// <summary>
@@ -8,17 +10,17 @@ public sealed class YamlScalarNode : YamlNode
     /// <summary>
     /// Represents a null scalar value.
     /// </summary>
-    public static readonly YamlScalarNode Null = new(null) { Tag = "tag:yaml.org,2002:null" };
+    public static readonly YamlScalarNode Null = new(null) { Tag = YamlTags.Null, Style = ScalarStyle.Plain };
 
     /// <summary>
     /// Represents a true boolean value.
     /// </summary>
-    public static readonly YamlScalarNode True = new("true") { Tag = "tag:yaml.org,2002:bool" };
+    public static readonly YamlScalarNode True = new("true") { Tag = YamlTags.Bool, Style = ScalarStyle.Plain };
 
     /// <summary>
     /// Represents a false boolean value.
     /// </summary>
-    public static readonly YamlScalarNode False = new("false") { Tag = "tag:yaml.org,2002:bool" };
+    public static readonly YamlScalarNode False = new("false") { Tag = YamlTags.Bool, Style = ScalarStyle.Plain };
 
     /// <summary>
     /// Gets or sets the scalar value.
@@ -28,6 +30,11 @@ public sealed class YamlScalarNode : YamlNode
     /// <summary>
     /// Gets or sets the style of this scalar.
     /// </summary>
+    /// <remarks>
+    /// The value of a <see cref="ScalarStyle.Plain"/> scalar determines its type: <c>80</c> is a number and
+    /// <c>null</c> is null. With every other style, including <see cref="ScalarStyle.Any"/>, the value is a
+    /// string and is quoted when necessary.
+    /// </remarks>
     public ScalarStyle Style { get; set; }
 
     /// <inheritdoc/>
@@ -43,9 +50,9 @@ public sealed class YamlScalarNode : YamlNode
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="YamlScalarNode"/> class with a value.
+    /// Initializes a new instance of the <see cref="YamlScalarNode"/> class with a string value.
     /// </summary>
-    /// <param name="value">The scalar value.</param>
+    /// <param name="value">The string, or <c>null</c> for a null scalar.</param>
     public YamlScalarNode(string? value)
     {
         Value = value;
@@ -82,41 +89,36 @@ public sealed class YamlScalarNode : YamlNode
     /// Gets the value as an integer.
     /// </summary>
     public int GetInt32()
-    {
-        if (int.TryParse(Value, out int result))
-            return result;
-        throw new InvalidOperationException($"Cannot convert '{Value}' to Int32");
-    }
+        => CoreSchema.TryGetInt64(Value, out var result) && result is >= int.MinValue and <= int.MaxValue
+            ? (int)result
+            : throw new InvalidOperationException($"Cannot convert '{Value}' to Int32");
 
     /// <summary>
     /// Gets the value as a long integer.
     /// </summary>
     public long GetInt64()
-    {
-        if (long.TryParse(Value, out long result))
-            return result;
-        throw new InvalidOperationException($"Cannot convert '{Value}' to Int64");
-    }
+        => CoreSchema.TryGetInt64(Value, out var result)
+            ? result
+            : throw new InvalidOperationException($"Cannot convert '{Value}' to Int64");
 
     /// <summary>
     /// Gets the value as a double.
     /// </summary>
     public double GetDouble()
-    {
-        return Value?.ToLowerInvariant() switch
-        {
-            ".inf" or "+.inf" => double.PositiveInfinity,
-            "-.inf" => double.NegativeInfinity,
-            ".nan" => double.NaN,
-            _ when double.TryParse(Value, out double result) => result,
-            _ => throw new InvalidOperationException($"Cannot convert '{Value}' to Double")
-        };
-    }
+        => CoreSchema.TryGetDouble(Value, out var result)
+            ? result
+            : throw new InvalidOperationException($"Cannot convert '{Value}' to Double");
 
     /// <summary>
     /// Returns whether this scalar represents null.
     /// </summary>
-    public bool IsNull => Value is null or "" or "~" or "null" or "Null" or "NULL";
+    /// <remarks>
+    /// Only a plain scalar such as <c>null</c> or <c>~</c> represents null; <c>"null"</c> is a string.
+    /// </remarks>
+    public bool IsNull => Value is null
+        || (Style == ScalarStyle.Plain && Tag is null or YamlTags.Null && CoreSchema.IsNull(Value));
+
+    internal static YamlScalarNode CreatePlain(string value) => new(value) { Style = ScalarStyle.Plain };
 
     /// <inheritdoc/>
     public override string ToString() => Value ?? "~";

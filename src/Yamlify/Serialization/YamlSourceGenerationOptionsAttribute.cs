@@ -14,6 +14,9 @@ public sealed class YamlSourceGenerationOptionsAttribute : Attribute
     /// <summary>
     /// Gets or sets the source generation mode.
     /// </summary>
+    /// <remarks>
+    /// This has no effect. Metadata and serialization logic are always generated.
+    /// </remarks>
     public YamlSourceGenerationMode GenerationMode { get; set; } = YamlSourceGenerationMode.Default;
 
     /// <summary>
@@ -35,8 +38,8 @@ public sealed class YamlSourceGenerationOptionsAttribute : Attribute
     /// Gets or sets whether to ignore objects that would serialize to an empty mapping.
     /// </summary>
     /// <remarks>
-    /// When true, if an object has no non-null properties (after applying IgnoreNullValues),
-    /// the entire property is omitted from the output.
+    /// When true, a property is omitted if all nullable properties of its object are null. Empty strings and
+    /// collections count as null if they are ignored as well. Properties that cannot be null, such as an <see cref="int"/>, do not count as content.
     /// </remarks>
     public bool IgnoreEmptyObjects { get; set; }
 
@@ -90,4 +93,37 @@ public sealed class YamlSourceGenerationOptionsAttribute : Attribute
     /// written first, regardless of their order attribute.
     /// </remarks>
     public DiscriminatorPosition DiscriminatorPosition { get; set; } = DiscriminatorPosition.PropertyOrder;
+
+    /// <summary>
+    /// Gets or sets whether properties holding an empty collection are omitted.
+    /// Use <see cref="KeepEmptyValueAttribute"/> to exclude individual properties.
+    /// </summary>
+    public bool IgnoreEmptyCollections { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether properties holding an empty string are omitted.
+    /// Use <see cref="KeepEmptyValueAttribute"/> to exclude individual properties.
+    /// </summary>
+    public bool IgnoreEmptyStrings { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether <see cref="double"/> and <see cref="float"/> values without a fraction are written
+    /// with a decimal point, as in <c>1.0</c>.
+    /// </summary>
+    public bool AlwaysWriteDecimalPoint { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether merge keys (<c>&lt;&lt;</c>) are resolved when YAML is read.
+    /// </summary>
+    /// <remarks>
+    /// Merge keys are not part of YAML 1.2. By default, they throw a <see cref="YamlException"/>. When true, the
+    /// entries of the merged mappings are read into the type like those of the mapping itself, which take precedence.
+    /// This is decided at compile time and only affects the types of this context. Merge keys are never written.
+    /// </remarks>
+    public bool AllowMergeKeys { get; set; }
+
+    /// <summary>
+    /// Gets or sets the line break, either "\n" or "\r\n".
+    /// </summary>
+    public string NewLine { get; set; } = "\n";
 }
