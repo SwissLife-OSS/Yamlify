@@ -1,0 +1,20 @@
+services:
+  env2-dashboard:
+    image: "mcr.microsoft.com/aspire/nightly/dashboard:17.0"
+    environment:
+      ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: "true"
+    ports:
+      - "18888"
+    expose:
+      - "18889"
+      - "18890"
+    networks:
+      - "aspire"
+    restart: "always"
+  api2:
+    image: "myimage:latest"
+    networks:
+      - "aspire"
+networks:
+  aspire:
+    driver: "bridge"

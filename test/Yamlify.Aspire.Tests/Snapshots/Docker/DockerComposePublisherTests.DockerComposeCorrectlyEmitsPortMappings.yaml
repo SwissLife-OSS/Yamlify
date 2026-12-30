@@ -1,0 +1,25 @@
+services:
+  docker-compose-dashboard:
+    image: "mcr.microsoft.com/aspire/nightly/dashboard:17.0"
+    environment:
+      ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: "true"
+    ports:
+      - "18888"
+    expose:
+      - "18889"
+      - "18890"
+    networks:
+      - "aspire"
+    restart: "always"
+  resource:
+    image: "mcr.microsoft.com/dotnet/aspnet:8.0"
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      HTTP_PORT: "8000"
+    expose:
+      - "8000"
+    networks:
+      - "aspire"
+networks:
+  aspire:
+    driver: "bridge"

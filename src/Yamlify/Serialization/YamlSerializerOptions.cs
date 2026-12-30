@@ -57,6 +57,11 @@ public sealed class YamlSerializerOptions
     private bool _preferFlowStyle;
     private bool _indentSequenceItems = true;
     private ScalarStyle _defaultScalarStyle = ScalarStyle.Any;
+    private bool _ignoreEmptyCollections;
+    private bool _ignoreEmptyStrings;
+    private bool _alwaysWriteDecimalPoint;
+    private ScalarStyleSelector? _scalarStyleSelector;
+    private string _newLine = "\n";
     private ReferenceHandler? _referenceHandler;
     private IYamlTypeInfoResolver? _typeInfoResolver;
     private EmptyCollectionHandling _emptyCollectionHandling = EmptyCollectionHandling.Default;
@@ -196,8 +201,8 @@ public sealed class YamlSerializerOptions
     /// Gets or sets whether objects that would serialize to empty mappings should be ignored.
     /// </summary>
     /// <remarks>
-    /// When true, if an object has no non-null properties (after applying IgnoreNullValues),
-    /// the entire property is omitted from the output.
+    /// When true, a property is omitted if all nullable properties of its object are null. Empty strings and
+    /// collections count as null if they are ignored as well. Properties that cannot be null, such as an <see cref="int"/>, do not count as content.
     /// </remarks>
     public bool IgnoreEmptyObjects
     {
@@ -320,6 +325,78 @@ public sealed class YamlSerializerOptions
         {
             ThrowIfReadOnly();
             _defaultScalarStyle = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether properties holding an empty collection are omitted.
+    /// Use <see cref="KeepEmptyValueAttribute"/> to exclude individual properties. Default is false.
+    /// </summary>
+    public bool IgnoreEmptyCollections
+    {
+        get => _ignoreEmptyCollections;
+        set
+        {
+            ThrowIfReadOnly();
+            _ignoreEmptyCollections = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether properties holding an empty string are omitted.
+    /// Use <see cref="KeepEmptyValueAttribute"/> to exclude individual properties. Default is false.
+    /// </summary>
+    public bool IgnoreEmptyStrings
+    {
+        get => _ignoreEmptyStrings;
+        set
+        {
+            ThrowIfReadOnly();
+            _ignoreEmptyStrings = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether <see cref="double"/> and <see cref="float"/> values without a fraction are written
+    /// with a decimal point, as in <c>1.0</c>. Default is false.
+    /// </summary>
+    public bool AlwaysWriteDecimalPoint
+    {
+        get => _alwaysWriteDecimalPoint;
+        set
+        {
+            ThrowIfReadOnly();
+            _alwaysWriteDecimalPoint = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a callback that chooses the style of individual string values. It takes precedence over
+    /// <see cref="DefaultScalarStyle"/> and is not called for mapping keys.
+    /// </summary>
+    public ScalarStyleSelector? ScalarStyleSelector
+    {
+        get => _scalarStyleSelector;
+        set
+        {
+            ThrowIfReadOnly();
+            _scalarStyleSelector = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the line break, either "\n" or "\r\n". Default is "\n".
+    /// </summary>
+    /// <exception cref="ArgumentException">The value is neither "\n" nor "\r\n".</exception>
+    public string NewLine
+    {
+        get => _newLine;
+        set
+        {
+            ThrowIfReadOnly();
+            _newLine = value is "\n" or "\r\n"
+                ? value
+                : throw new ArgumentException("The line break must be \"\\n\" or \"\\r\\n\".", nameof(value));
         }
     }
 
@@ -470,6 +547,11 @@ public sealed class YamlSerializerOptions
         _preferFlowStyle = options._preferFlowStyle;
         _indentSequenceItems = options._indentSequenceItems;
         _defaultScalarStyle = options._defaultScalarStyle;
+        _ignoreEmptyCollections = options._ignoreEmptyCollections;
+        _ignoreEmptyStrings = options._ignoreEmptyStrings;
+        _alwaysWriteDecimalPoint = options._alwaysWriteDecimalPoint;
+        _scalarStyleSelector = options._scalarStyleSelector;
+        _newLine = options._newLine;
         _referenceHandler = options._referenceHandler;
         _typeInfoResolver = options._typeInfoResolver;
         _emptyCollectionHandling = options._emptyCollectionHandling;

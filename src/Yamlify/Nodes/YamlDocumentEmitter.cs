@@ -1,3 +1,5 @@
+using Yamlify.Schema;
+
 namespace Yamlify.Nodes;
 
 /// <summary>
@@ -6,8 +8,11 @@ namespace Yamlify.Nodes;
 internal sealed class YamlDocumentEmitter
 {
     private readonly Utf8YamlWriter _writer;
-    private readonly HashSet<YamlNode> _visitedNodes = new(ReferenceEqualityComparer.Instance);
+
+    // The nodes that are written with an anchor: those that have a name, and those that are used repeatedly.
     private readonly Dictionary<YamlNode, string> _anchors = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _anchorNames = [];
+    private readonly HashSet<YamlNode> _visitedNodes = new(ReferenceEqualityComparer.Instance);
     private int _anchorCounter;
 
     public YamlDocumentEmitter(Utf8YamlWriter writer)
@@ -15,149 +20,202 @@ internal sealed class YamlDocumentEmitter
         _writer = writer;
     }
 
-    public void Emit(YamlDocument document)
+    /// <summary>
+    /// Writes a document.
+    /// </summary>
+    /// <param name="document">The document to write.</param>
+    /// <param name="next">The document that follows, or <c>null</c>.</param>
+    public void Emit(YamlDocument document, YamlDocument? next)
     {
-        _visitedNodes.Clear();
         _anchors.Clear();
+        _anchorNames.Clear();
         _anchorCounter = 0;
-        
-        // First pass: detect circular references and assign anchors
-        if (document.RootNode != null)
+
+        _writer.WriteDocumentStart(document.Version, document.TagDirectives, document.HasExplicitStart);
+
+        if (document.RootNode is { } root)
         {
-            DetectAnchors(document.RootNode);
+            _visitedNodes.Clear();
+            ReserveAnchorNames(root);
+
+            _visitedNodes.Clear();
+            AssignAnchors(root);
+
+            _visitedNodes.Clear();
+            EmitNode(root);
         }
-        
-        _writer.WriteDocumentStart();
-        
-        if (document.RootNode != null)
+        else
         {
-            EmitNode(document.RootNode);
+            _writer.WriteNull();
         }
-        
-        _writer.WriteDocumentEnd();
+
+        // Directives are only recognized at the start of the stream or behind a document end marker.
+        var nextHasDirectives = next is not null && (next.Version is not null || next.TagDirectives.Count > 0);
+        _writer.WriteDocumentEnd(document.HasExplicitEnd || nextHasDirectives);
     }
 
-    private void DetectAnchors(YamlNode node)
+    private void ReserveAnchorNames(YamlNode node)
     {
-        if (_visitedNodes.Contains(node))
+        if (!_visitedNodes.Add(node))
         {
-            // Circular reference detected - assign anchor if not already assigned
-            if (!_anchors.ContainsKey(node))
-            {
-                _anchors[node] = $"anchor{++_anchorCounter}";
-            }
             return;
         }
-        
-        _visitedNodes.Add(node);
-        
+
+        // If several nodes have the same name, only the first one keeps it.
+        if (node is not YamlAliasNode && node.Anchor is { } name && _anchorNames.Add(name))
+        {
+            _anchors.Add(node, name);
+        }
+
         switch (node)
         {
-            case YamlSequenceNode seq:
-                foreach (var item in seq)
+            case YamlSequenceNode sequence:
+                foreach (var item in sequence)
                 {
-                    DetectAnchors(item);
+                    ReserveAnchorNames(item);
                 }
+
                 break;
-                
-            case YamlMappingNode map:
-                foreach (var kvp in map)
+
+            case YamlMappingNode mapping:
+                foreach (var (key, value) in mapping)
                 {
-                    DetectAnchors(kvp.Key);
-                    DetectAnchors(kvp.Value);
+                    ReserveAnchorNames(key);
+                    ReserveAnchorNames(value);
                 }
+
                 break;
         }
+    }
+
+    private void AssignAnchors(YamlNode node)
+    {
+        if (!_visitedNodes.Add(node))
+        {
+            // Scalars without a name are repeated instead, for example the shared null node.
+            if (node is not (YamlAliasNode or YamlScalarNode { Anchor: null }) && !_anchors.ContainsKey(node))
+            {
+                _anchors.Add(node, CreateAnchorName());
+            }
+
+            return;
+        }
+
+        switch (node)
+        {
+            case YamlSequenceNode sequence:
+                foreach (var item in sequence)
+                {
+                    AssignAnchors(item);
+                }
+
+                break;
+
+            case YamlMappingNode mapping:
+                foreach (var (key, value) in mapping)
+                {
+                    AssignAnchors(key);
+                    AssignAnchors(value);
+                }
+
+                break;
+        }
+    }
+
+    private string CreateAnchorName()
+    {
+        string name;
+        do
+        {
+            name = $"anchor{++_anchorCounter}";
+        }
+        while (!_anchorNames.Add(name));
+
+        return name;
     }
 
     private void EmitNode(YamlNode node)
     {
-        // Check if this node needs an alias reference
-        if (_anchors.TryGetValue(node, out var anchorName))
+        if (node is YamlAliasNode alias)
         {
-            if (_visitedNodes.Contains(node))
+            _writer.WriteAlias(alias.AnchorName);
+            return;
+        }
+
+        if (_anchors.TryGetValue(node, out var anchor))
+        {
+            if (!_visitedNodes.Add(node))
             {
-                _writer.WriteAlias(anchorName);
+                _writer.WriteAlias(anchor);
                 return;
             }
-            
-            _writer.WriteAnchor(anchorName);
+
+            _writer.WriteAnchor(anchor);
         }
-        else if (node.Anchor != null)
+
+        if (HasSignificantTag(node))
         {
-            _writer.WriteAnchor(node.Anchor);
+            _writer.WriteTag(node.Tag!);
         }
-        
-        if (node.Tag != null)
-        {
-            _writer.WriteTag(node.Tag);
-        }
-        
-        _visitedNodes.Add(node);
-        
+
         switch (node)
         {
+            case YamlScalarNode { IsNull: true }:
+                _writer.WriteNull();
+                break;
+
             case YamlScalarNode scalar:
-                EmitScalar(scalar);
+                _writer.WriteString(scalar.Value, _writer.GetPreservingStyle(scalar.Value, scalar.Style));
                 break;
-                
-            case YamlSequenceNode seq:
-                EmitSequence(seq);
+
+            case YamlSequenceNode sequence:
+                _writer.WriteSequenceStart(sequence.Style);
+                foreach (var item in sequence)
+                {
+                    EmitNode(item);
+                }
+
+                _writer.WriteSequenceEnd();
                 break;
-                
-            case YamlMappingNode map:
-                EmitMapping(map);
-                break;
-                
-            case YamlAliasNode alias:
-                _writer.WriteAlias(alias.AnchorName);
+
+            case YamlMappingNode mapping:
+                _writer.WriteMappingStart(mapping.Style);
+                foreach (var (key, value) in mapping)
+                {
+                    EmitKey(key);
+                    EmitNode(value);
+                }
+
+                _writer.WriteMappingEnd();
                 break;
         }
     }
 
-    private void EmitScalar(YamlScalarNode scalar)
+    private void EmitKey(YamlNode key)
     {
-        if (scalar.IsNull)
+        // For every other key, the writer adds the "? " indicator.
+        if (key is YamlScalarNode scalar && !_anchors.ContainsKey(key) && !HasSignificantTag(key))
         {
-            _writer.WriteNull();
-        }
-        else
-        {
-            _writer.WriteString(scalar.Value);
-        }
-    }
-
-    private void EmitSequence(YamlSequenceNode seq)
-    {
-        _writer.WriteSequenceStart(seq.Style);
-        
-        foreach (var item in seq)
-        {
-            EmitNode(item);
-        }
-        
-        _writer.WriteSequenceEnd();
-    }
-
-    private void EmitMapping(YamlMappingNode map)
-    {
-        _writer.WriteMappingStart(map.Style);
-        
-        foreach (var kvp in map)
-        {
-            if (kvp.Key is YamlScalarNode key)
+            if (scalar.IsNull)
             {
-                _writer.WritePropertyName(key.Value ?? "");
+                _writer.WritePropertyName("null", ScalarStyle.Verbatim);
             }
             else
             {
-                // Complex keys - rare but valid in YAML
-                _writer.WritePropertyName(kvp.Key.ToString() ?? "");
+                _writer.WritePropertyName(scalar.Value, _writer.GetPreservingStyle(scalar.Value, scalar.Style));
             }
-            
-            EmitNode(kvp.Value);
+
+            return;
         }
-        
-        _writer.WriteMappingEnd();
+
+        EmitNode(key);
     }
+
+    /// <summary>
+    /// Returns whether the node has a tag that a reader would not infer from the value.
+    /// </summary>
+    private static bool HasSignificantTag(YamlNode node)
+        => !string.IsNullOrEmpty(node.Tag)
+            && !(node is YamlScalarNode { Style: ScalarStyle.Plain } scalar
+                && CoreSchema.Instance.ResolveScalarTag(scalar.Value) == node.Tag);
 }

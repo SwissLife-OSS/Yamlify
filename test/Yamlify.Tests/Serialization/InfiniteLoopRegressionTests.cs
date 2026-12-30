@@ -175,14 +175,10 @@ public class InfiniteLoopRegressionTests
                 value: 3
             """;
 
-        // Scalar element where object expected should be skipped (null)
-        var result = YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectArray);
+        var exception = Assert.Throws<YamlException>(
+            () => YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectArray));
 
-        Assert.NotNull(result?.Items);
-        Assert.Equal(3, result.Items.Length);
-        Assert.NotNull(result.Items[0]);
-        Assert.Null(result.Items[1]); // Scalar skipped, becomes null
-        Assert.NotNull(result.Items[2]);
+        Assert.Equal(4, exception.Position!.Value.Line);
     }
 
     /// <summary>
@@ -201,15 +197,10 @@ public class InfiniteLoopRegressionTests
                 value: 3
             """;
 
-        // The key assertion is that this completes without hanging (OOM).
-        // Sequence element where object expected is skipped, and the sequence contents
-        // may also be consumed during the skip operation.
-        var result = YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectArray);
+        var exception = Assert.Throws<YamlException>(
+            () => YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectArray));
 
-        Assert.NotNull(result?.Items);
-        // At least the valid items should be present
-        Assert.True(result.Items.Length >= 1, "At least the first valid item should be parsed");
-        Assert.Equal("First", result.Items[0]?.Name);
+        Assert.Equal(4, exception.Position!.Value.Line);
     }
 
     #endregion
@@ -320,13 +311,10 @@ public class InfiniteLoopRegressionTests
                 value: 3
             """;
 
-        var result = YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectDictionary);
+        var exception = Assert.Throws<YamlException>(
+            () => YamlSerializer.Deserialize(yaml, InfiniteLoopTestContext.Default.ContainerWithObjectDictionary));
 
-        Assert.NotNull(result?.ItemsByKey);
-        Assert.Equal(3, result.ItemsByKey.Count);
-        Assert.NotNull(result.ItemsByKey["first"]);
-        Assert.Null(result.ItemsByKey["second"]); // Scalar skipped, becomes null
-        Assert.NotNull(result.ItemsByKey["third"]);
+        Assert.Equal(5, exception.Position!.Value.Line);
     }
 
     #endregion

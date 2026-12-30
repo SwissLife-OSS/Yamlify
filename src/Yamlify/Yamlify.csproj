@@ -14,7 +14,7 @@
     
     <!-- Package metadata -->
     <PackageId>Yamlify</PackageId>
-    <Description>High-performance YAML parser and serializer for .NET, fully compliant with the YAML specification.</Description>
+    <Description>Type-safe, source-generated YAML 1.2 serializer for .NET, without reflection. Works with Native AOT.</Description>
     <PackageTags>yaml;parser;serializer;yaml12;high-performance;aot</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     

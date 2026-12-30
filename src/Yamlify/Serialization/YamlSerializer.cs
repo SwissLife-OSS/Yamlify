@@ -331,7 +331,7 @@ public static class YamlSerializer
         ArgumentNullException.ThrowIfNull(options);
         var typeInfo = GetTypeInfoFromOptions<TValue>(options);
         options.MarkAsUsed();
-        return Deserialize(yaml, typeInfo);
+        return string.IsNullOrEmpty(yaml) ? default : DeserializeDocument(Encoding.UTF8.GetBytes(yaml), typeInfo, options);
     }
 
     #endregion
@@ -369,24 +369,7 @@ public static class YamlSerializer
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
         
-        if (utf8Yaml.IsEmpty)
-        {
-            return default;
-        }
-        
-        var reader = new Utf8YamlReader(utf8Yaml);
-        
-        // Skip to first meaningful token
-        while (reader.Read())
-        {
-            if (reader.TokenType != YamlTokenType.StreamStart &&
-                reader.TokenType != YamlTokenType.DocumentStart)
-            {
-                break;
-            }
-        }
-        
-        return DeserializeCore(ref reader, typeInfo);
+        return DeserializeDocument(utf8Yaml, typeInfo, typeInfo.Options ?? YamlSerializerOptions.Default);
     }
 
     /// <summary>
@@ -418,10 +401,13 @@ public static class YamlSerializer
     /// <param name="reader">The reader to read from.</param>
     /// <param name="typeInfo">The source-generated type info for the target type.</param>
     /// <returns>A <typeparamref name="TValue"/> representation of the YAML value.</returns>
+    /// <remarks>
+    /// Aliases can only refer to anchors within the value, not to those that the reader passed before this call.
+    /// </remarks>
     public static TValue? Deserialize<TValue>(ref Utf8YamlReader reader, YamlTypeInfo<TValue> typeInfo)
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
-        return DeserializeCore(ref reader, typeInfo);
+        return DeserializeCore(ref reader, typeInfo, typeInfo.Options ?? YamlSerializerOptions.Default);
     }
 
     #endregion
@@ -479,7 +465,10 @@ public static class YamlSerializer
         ArgumentNullException.ThrowIfNull(options);
         var typeInfo = GetTypeInfoFromOptions<TValue>(options);
         options.MarkAsUsed();
-        return Deserialize(stream, typeInfo);
+
+        using var memoryStream = new MemoryStream();
+        stream.CopyTo(memoryStream);
+        return DeserializeDocument(memoryStream.ToArray(), typeInfo, options);
     }
 
     /// <summary>
@@ -562,7 +551,45 @@ public static class YamlSerializer
             "Ensure the type has a converter or serialize action configured.");
     }
 
-    private static TValue? DeserializeCore<TValue>(ref Utf8YamlReader reader, YamlTypeInfo<TValue> typeInfo)
+    private static TValue? DeserializeDocument<TValue>(
+        ReadOnlySpan<byte> utf8Yaml,
+        YamlTypeInfo<TValue> typeInfo,
+        YamlSerializerOptions options)
+    {
+        var reader = new Utf8YamlReader(utf8Yaml, new YamlReaderOptions { MaxDepth = options.MaxDepth });
+
+        while (reader.Read() && reader.TokenType is
+            YamlTokenType.StreamStart or
+            YamlTokenType.VersionDirective or
+            YamlTokenType.TagDirective or
+            YamlTokenType.DocumentStart)
+        {
+        }
+
+        return DeserializeCore(ref reader, typeInfo, options);
+    }
+
+    private static TValue? DeserializeCore<TValue>(
+        ref Utf8YamlReader reader,
+        YamlTypeInfo<TValue> typeInfo,
+        YamlSerializerOptions options)
+    {
+        var resolvedNodes = reader.ResolvesNodes;
+        reader.ResolvesNodes = true;
+        try
+        {
+            return ReadValue(ref reader, typeInfo, options);
+        }
+        finally
+        {
+            reader.ResolvesNodes = resolvedNodes;
+        }
+    }
+
+    private static TValue? ReadValue<TValue>(
+        ref Utf8YamlReader reader,
+        YamlTypeInfo<TValue> typeInfo,
+        YamlSerializerOptions options)
     {
         if (reader.TokenType == YamlTokenType.None ||
             reader.TokenType == YamlTokenType.DocumentEnd ||
@@ -579,13 +606,13 @@ public static class YamlSerializer
 
         if (typeInfo.Converter is YamlConverter<TValue> converter)
         {
-            return converter.Read(ref reader, typeInfo.Options ?? YamlSerializerOptions.Default);
+            return converter.Read(ref reader, options);
         }
 
         // Use deserialize func if available (from source generator)
         if (typeInfo.DeserializeFunc is not null)
         {
-            return typeInfo.DeserializeFunc(ref reader, typeInfo.Options ?? YamlSerializerOptions.Default);
+            return typeInfo.DeserializeFunc(ref reader, options);
         }
 
         throw new InvalidOperationException(
@@ -603,7 +630,10 @@ public static class YamlSerializer
             PreferFlowStyle = options.PreferFlowStyle,
             DefaultScalarStyle = options.DefaultScalarStyle,
             IgnoreNullValues = options.IgnoreNullValues,
-            IndentSequenceItems = options.IndentSequenceItems
+            IndentSequenceItems = options.IndentSequenceItems,
+            ScalarStyleSelector = options.ScalarStyleSelector,
+            NewLine = options.NewLine,
+            AlwaysWriteDecimalPoint = options.AlwaysWriteDecimalPoint
         };
     }
 

@@ -12,12 +12,16 @@ Comprehensive guide to Yamlify's source-generated serialization features.
 - [Sibling Discrimination](#sibling-discrimination)
 - [Serialization Options](#serialization-options)
 - [Property Attributes](#property-attributes)
+- [Free-Form Content](#free-form-content)
+- [Reading Rules](#reading-rules)
+- [Custom Converters](#custom-converters)
+- [Diagnostics](#diagnostics)
 
 ---
 
 ## Source Generation
 
-Yamlify uses C# source generators to create type-safe serialization code at compile time, ensuring 100% AOT compatibility.
+Yamlify uses C# source generators to create type-safe serialization code at compile time. No reflection is used at runtime, so it works with Native AOT and trimming.
 
 ### Basic Setup
 
@@ -47,6 +51,14 @@ var result = YamlSerializer.Deserialize(yaml, MySerializerContext.Default.Person
 YamlSerializerOptions.Default.TypeInfoResolver = MySerializerContext.Default;
 var yaml = YamlSerializer.Serialize(person);
 var result = YamlSerializer.Deserialize<Person>(yaml);
+```
+
+### Collections Without a Setter
+
+Items are added to the existing collection if a property has no setter, replacing those it contained:
+
+```csharp
+public List<string> Tags { get; } = [];
 ```
 
 ---
@@ -266,7 +278,7 @@ Configure options at the context level using `[YamlSourceGenerationOptions]`:
 [YamlSourceGenerationOptions(
     IgnoreNullValues = true,
     IgnoreEmptyObjects = true,
-    PropertyNamingPolicy = YamlNamingPolicy.KebabCase)]
+    PropertyNamingPolicy = YamlKnownNamingPolicy.KebabCase)]
 public partial class MySerializerContext : YamlSerializerContext { }
 ```
 
@@ -346,6 +358,37 @@ var item = new ConfigItem
 // Output includes value: because IntegerValue.Value is not null
 ```
 
+Properties that cannot be `null`, such as an `int`, do not count. An object that only has values in such properties is omitted as well. Use `[YamlIgnore(Condition = YamlIgnoreCondition.Never)]` on a property to always write it.
+
+### IgnoreEmptyCollections and IgnoreEmptyStrings
+
+Omit properties that hold an empty collection or an empty string. `[KeepEmptyValue]` excludes a property from this.
+
+### Scalar Styles
+
+`DefaultScalarStyle` sets the style of all string values. `ScalarStyleSelector` chooses it for each value:
+
+```csharp
+var options = new YamlSerializerOptions(MySerializerContext.Default.Options)
+{
+    // Keep Helm expressions as they are and quote everything else
+    ScalarStyleSelector = value => value.StartsWith("{{")
+        ? ScalarStyle.Verbatim
+        : ScalarStyle.DoubleQuoted
+};
+```
+
+Quotes are used instead if a value cannot be written in the requested style. Only `Verbatim` writes the text without any checks, so the result may not be valid YAML. Keys and values of other types are not affected by these options.
+
+### Formatting
+
+| Option | Effect |
+|--------|--------|
+| `IndentSize` | Number of spaces per level, 2 by default |
+| `IndentSequenceItems` | Indents the items of a sequence below their key, on by default |
+| `AlwaysWriteDecimalPoint` | Writes `1.0` instead of `1` for `double` and `float` |
+| `NewLine` | `"\n"` (default) or `"\r\n"` |
+
 ### Property Naming Policies
 
 | Policy | Example |
@@ -353,7 +396,7 @@ var item = new ConfigItem
 | `KebabCase` (default) | `firstName` → `first-name` |
 | `CamelCase` | `FirstName` → `firstName` |
 | `SnakeCase` | `FirstName` → `first_name` |
-| `PascalCase` | `firstName` → `FirstName` |
+| `null` (`YamlSerializerOptions` only) | `FirstName` → `FirstName` |
 
 ---
 
@@ -403,19 +446,132 @@ public class Config
 }
 ```
 
-### YamlIncludePrivate
+### KeepNullValue
 
-Include private or internal properties:
+Write a property even if it is `null` and `IgnoreNullValues` is set:
 
 ```csharp
-public class Entity
+[KeepNullValue]
+public string? Fallback { get; set; }
+```
+
+### KeepEmptyValue
+
+Write a property even if it is an empty string or collection and `IgnoreEmptyStrings` or `IgnoreEmptyCollections` is set:
+
+```csharp
+[KeepEmptyValue]
+public string Namespace { get; set; } = "";
+```
+
+### YamlScalarStyle and YamlCollectionStyle
+
+Set the style of a single property:
+
+```csharp
+public class Job
 {
-    public string Name { get; set; } = "";
-    
-    [YamlIncludePrivate]
-    internal string InternalId { get; set; } = "";
+    [YamlScalarStyle(ScalarStyle.Literal)]
+    public string Script { get; set; } = "";
+
+    [YamlCollectionStyle(CollectionStyle.Flow)]
+    public List<string> Command { get; set; } = [];
 }
 ```
+
+```yaml
+script: |
+  make
+  make test
+command: [sh, '-c']
+```
+
+---
+
+## Free-Form Content
+
+Members of type `object` or `dynamic` are a compile error, since their content is only known at runtime. `YamlValue` represents such content with types. It is an immutable null, boolean, integer, float, string, sequence or mapping:
+
+```csharp
+public class Chart
+{
+    public Dictionary<string, YamlValue> Values { get; set; } = [];
+}
+
+chart.Values["replicas"] = 3;
+chart.Values["image"] = YamlValue.Mapping(
+    new("name", "web"),
+    new("tag", "1.0"));
+
+if (chart.Values["image"].TryGetValue("tag", out var tag))
+{
+    Console.WriteLine(tag.GetString());
+}
+```
+
+The string `"1.0"` is written with quotes and remains a string when it is read again.
+
+---
+
+## Reading Rules
+
+A value that does not fit its type throws a `YamlException` with its position. Examples are `port: abc` for an `int` or `users: 3` for a list. The message does not contain the value, since it could be a secret.
+
+These cases are not errors:
+
+- A null value, also for types such as `int`, which get their default value
+- A property that the type does not have
+
+An alias (`*name`) is read like the node it refers to, so each alias creates an object of its own. These aliases throw a `YamlException`:
+
+- An alias without an earlier anchor of that name in the document
+- An alias inside the node that it refers to
+- Aliases that repeat more than 10 MB in total
+
+Merge keys (`<<`) are not supported. A plain `<<` key throws a `YamlException` in objects and in dictionaries with string keys. `YamlValue` keeps it as an ordinary property. A quoted `"<<"` is a normal key everywhere.
+
+---
+
+## Custom Converters
+
+A converter controls how a value is read and written. Apply it to a property or to a type:
+
+```csharp
+public class SemVerConverter : YamlConverter<SemVer>
+{
+    public override SemVer? Read(ref Utf8YamlReader reader, YamlSerializerOptions options)
+    {
+        var text = reader.GetString();
+        reader.Read();
+        return text is null ? null : SemVer.Parse(text);
+    }
+
+    public override void Write(Utf8YamlWriter writer, SemVer value, YamlSerializerOptions options) =>
+        writer.WriteString(value.ToString());
+}
+
+public class Package
+{
+    [YamlConverter(typeof(SemVerConverter))]
+    public SemVer? Version { get; set; }
+}
+```
+
+`Read` starts at the first token of the value and has to move past the last one. One converter instance is shared by all values, so converters should not have state.
+
+To report a value that does not fit, throw `YamlReadErrors.UnexpectedValue(in reader, "a version")`. The exception contains the position.
+
+---
+
+## Diagnostics
+
+| ID | Severity | Meaning |
+|----|----------|---------|
+| YAML001 | Error | `[YamlPropertyOrder]` is used in a context with alphabetical order |
+| YAML002 | Error | A member is of type `object` or `dynamic`. Use a specific type or `YamlValue` |
+| YAML003 | Warning | A type is used but not registered. It is ignored when reading and written with `ToString()` |
+| YAML004 | Error | Two properties of a type have the same name in YAML |
+| YAML005 | Error | `[YamlSiblingDiscriminator]` refers to a property that does not exist |
 
 ---
 

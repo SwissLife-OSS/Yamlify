@@ -155,19 +155,12 @@ public static class YamlConverterSafeRead
     /// <exception cref="YamlException">Thrown when the converter doesn't advance the reader.</exception>
     public static T? Read<T>(YamlConverter<T> converter, ref Utf8YamlReader reader, YamlSerializerOptions options)
     {
-        var positionBefore = reader.BytesConsumed;
-        var tokenBefore = reader.TokenType;
-        var depthBefore = reader.CurrentDepth;
-        
+        var readCount = reader.ReadCount;
         var result = converter.Read(ref reader, options);
-        
-        // Check if the reader advanced - either bytes consumed changed, token type changed, or depth changed
-        // This handles cases where the converter consumed tokens that might result in same byte position (rare)
-        var hasAdvanced = reader.BytesConsumed != positionBefore 
-            || reader.TokenType != tokenBefore 
-            || reader.CurrentDepth != depthBefore
-            || reader.TokenType == YamlTokenType.None; // End of document is fine
-        
+
+        // End of document is fine
+        var hasAdvanced = reader.ReadCount != readCount || reader.TokenType == YamlTokenType.None;
+
         if (!hasAdvanced)
         {
             throw new YamlException(

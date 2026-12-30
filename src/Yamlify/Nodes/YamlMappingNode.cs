@@ -207,8 +207,15 @@ public sealed class YamlMappingNode : YamlNode, IDictionary<YamlNode, YamlNode>
     public override void Accept(IYamlVisitor visitor) => visitor.Visit(this);
 
     /// <inheritdoc/>
-    public override YamlNode DeepClone()
+    public override YamlNode DeepClone() => DeepClone(CreateCloneMap());
+
+    internal override YamlNode DeepClone(Dictionary<YamlNode, YamlNode> clones)
     {
+        if (clones.TryGetValue(this, out var existing))
+        {
+            return existing;
+        }
+
         var clone = new YamlMappingNode
         {
             Anchor = Anchor,
@@ -217,14 +224,18 @@ public sealed class YamlMappingNode : YamlNode, IDictionary<YamlNode, YamlNode>
             Start = Start,
             End = End
         };
-        
-        foreach (var kvp in _children)
+        clones.Add(this, clone);
+
+        foreach (var (key, value) in _children)
         {
-            clone.Add(kvp.Key.DeepClone(), kvp.Value.DeepClone());
+            clone.Add(key.DeepClone(clones), value.DeepClone(clones));
         }
-        
+
         return clone;
     }
+
+    internal void SetValueAt(int index, YamlNode value)
+        => _children[index] = new KeyValuePair<YamlNode, YamlNode>(_children[index].Key, value);
 
     /// <inheritdoc/>
     public override string ToString()

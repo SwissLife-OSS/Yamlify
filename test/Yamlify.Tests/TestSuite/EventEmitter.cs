@@ -25,115 +25,108 @@ public static class EventEmitter
         var sb = new StringBuilder();
         var reader = new Utf8YamlReader(utf8Yaml);
         var depth = 0;
+        string? anchor = null;
+        string? tag = null;
 
         while (reader.Read())
         {
-            var indent = new string(' ', depth);
-            
             switch (reader.TokenType)
             {
                 case YamlTokenType.StreamStart:
-                    sb.AppendLine("+STR");
+                    AppendLine("+STR");
+                    depth++;
                     break;
 
                 case YamlTokenType.StreamEnd:
-                    sb.AppendLine("-STR");
+                    depth--;
+                    AppendLine("-STR");
                     break;
 
                 case YamlTokenType.DocumentStart:
-                    sb.AppendLine($"{indent}+DOC");
+                    AppendLine(IsMarker(utf8Yaml, reader.TokenStart, "---"u8) ? "+DOC ---" : "+DOC");
                     depth++;
                     break;
 
                 case YamlTokenType.DocumentEnd:
-                    depth = Math.Max(0, depth - 1);
-                    indent = new string(' ', depth);
-                    sb.AppendLine($"{indent}-DOC");
+                    depth--;
+                    AppendLine(IsMarker(utf8Yaml, reader.TokenStart, "..."u8) ? "-DOC ..." : "-DOC");
                     break;
 
                 case YamlTokenType.MappingStart:
-                    sb.AppendLine($"{indent}+MAP");
+                    AppendLine((reader.CollectionStyle == CollectionStyle.Flow ? "+MAP {}" : "+MAP") + TakeProperties());
                     depth++;
                     break;
 
                 case YamlTokenType.MappingEnd:
-                    depth = Math.Max(0, depth - 1);
-                    indent = new string(' ', depth);
-                    sb.AppendLine($"{indent}-MAP");
+                    depth--;
+                    AppendLine("-MAP");
                     break;
 
                 case YamlTokenType.SequenceStart:
-                    sb.AppendLine($"{indent}+SEQ");
+                    AppendLine((reader.CollectionStyle == CollectionStyle.Flow ? "+SEQ []" : "+SEQ") + TakeProperties());
                     depth++;
                     break;
 
                 case YamlTokenType.SequenceEnd:
-                    depth = Math.Max(0, depth - 1);
-                    indent = new string(' ', depth);
-                    sb.AppendLine($"{indent}-SEQ");
+                    depth--;
+                    AppendLine("-SEQ");
                     break;
 
                 case YamlTokenType.Scalar:
-                    var value = reader.GetString() ?? "";
-                    // For plain scalars, normalize line breaks to spaces (YAML line folding)
-                    if (reader.ScalarStyle == ScalarStyle.Plain)
+                    var indicator = reader.ScalarStyle switch
                     {
-                        value = NormalizePlainScalar(value);
-                    }
-                    var escapedValue = EscapeValue(value);
-                    sb.AppendLine($"{indent}=VAL :{escapedValue}");
+                        ScalarStyle.SingleQuoted => '\'',
+                        ScalarStyle.DoubleQuoted => '"',
+                        ScalarStyle.Literal => '|',
+                        ScalarStyle.Folded => '>',
+                        _ => ':'
+                    };
+                    AppendLine($"=VAL{TakeProperties()} {indicator}{EscapeValue(reader.GetString() ?? "")}");
                     break;
 
                 case YamlTokenType.Alias:
-                    var aliasName = reader.GetString() ?? "";
-                    sb.AppendLine($"{indent}=ALI *{aliasName}");
+                    AppendLine($"=ALI *{reader.GetString()}");
                     break;
 
                 case YamlTokenType.Anchor:
-                    // Anchors are typically attached to the next node
-                    // For the event format, we might need to combine them
+                    anchor = reader.GetString();
                     break;
 
                 case YamlTokenType.Tag:
-                    // Tags are typically attached to the next node
+                    tag = reader.GetString();
+                    break;
+
+                case YamlTokenType.VersionDirective:
+                case YamlTokenType.TagDirective:
+                    // The event format has no representation for directives, only for their effect on tags.
+                    break;
+
+                default:
+                    AppendLine($"(unexpected {reader.TokenType})");
                     break;
             }
         }
 
         return sb.ToString();
+
+        void AppendLine(string text)
+        {
+            sb.Append(' ', Math.Max(0, depth)).Append(text).Append('\n');
+        }
+
+        string TakeProperties()
+        {
+            var properties = (anchor is null ? "" : $" &{anchor}") + (tag is null ? "" : $" <{tag}>");
+            anchor = null;
+            tag = null;
+            return properties;
+        }
     }
 
-    /// <summary>
-    /// Normalizes a plain scalar by folding line breaks to spaces.
-    /// In YAML, plain scalars use "line folding" where line breaks become spaces.
-    /// </summary>
-    private static string NormalizePlainScalar(string value)
+    private static bool IsMarker(ReadOnlySpan<byte> yaml, Mark position, ReadOnlySpan<byte> marker)
     {
-        if (!value.Contains('\n') && !value.Contains('\r'))
-            return value;
-        
-        var sb = new StringBuilder();
-        bool lastWasNewline = false;
-        
-        foreach (char c in value)
-        {
-            if (c == '\n' || c == '\r')
-            {
-                if (!lastWasNewline)
-                {
-                    sb.Append(' ');
-                    lastWasNewline = true;
-                }
-                // Skip consecutive newlines (they become single space)
-            }
-            else
-            {
-                lastWasNewline = false;
-                sb.Append(c);
-            }
-        }
-        
-        return sb.ToString().Trim();
+        var rest = yaml[(int)Math.Min(position.Offset, yaml.Length)..];
+        return rest.StartsWith(marker) && (rest.Length == marker.Length || rest[marker.Length] <= ' ');
     }
 
     /// <summary>
@@ -151,6 +144,12 @@ public static class EventEmitter
                     break;
                 case '\r':
                     sb.Append("\\r");
+                    break;
+                case '\b':
+                    sb.Append("\\b");
+                    break;
+                case '\0':
+                    sb.Append("\\0");
                     break;
                 case '\t':
                     sb.Append("\\t");
@@ -223,16 +222,13 @@ public static class EventComparer
     {
         return eventTree
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
+            .Select(line => line.TrimStart(' ').TrimEnd('\r'))
             .Where(line => !string.IsNullOrWhiteSpace(line))
             .ToList();
     }
 
     private static bool EventsEqual(string expected, string actual)
     {
-        // Normalize whitespace and compare
-        var normalizedExpected = expected.Trim();
-        var normalizedActual = actual.Trim();
-        return normalizedExpected == normalizedActual;
+        return expected == actual;
     }
 }

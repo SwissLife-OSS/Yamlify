@@ -375,7 +375,7 @@ public sealed partial class CoreSchema : IYamlSchema
         }
         
         // Decimal
-        return long.TryParse(value, out result);
+        return long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out result);
     }
 
     /// <summary>

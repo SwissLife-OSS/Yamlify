@@ -104,9 +104,9 @@ public sealed class YamlStream : IList<YamlDocument>
         using var writer = new Utf8YamlWriter(output);
         var emitter = new YamlDocumentEmitter(writer);
         
-        foreach (var doc in _documents)
+        for (var i = 0; i < _documents.Count; i++)
         {
-            emitter.Emit(doc);
+            emitter.Emit(_documents[i], next: i + 1 < _documents.Count ? _documents[i + 1] : null);
         }
     }
 

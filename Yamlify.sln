@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yamlify.Tests", "test\Yamli
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yamlify.SourceGenerator", "src\Yamlify.SourceGenerator\Yamlify.SourceGenerator.csproj", "{60BAA7DD-16D2-4934-889A-7CA728A56F4B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yamlify.Aspire.Tests", "test\Yamlify.Aspire.Tests\Yamlify.Aspire.Tests.csproj", "{48A91397-421C-4EE9-9BF5-86B06DAC0313}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -59,6 +61,18 @@ Global
 		{60BAA7DD-16D2-4934-889A-7CA728A56F4B}.Release|x64.Build.0 = Release|Any CPU
 		{60BAA7DD-16D2-4934-889A-7CA728A56F4B}.Release|x86.ActiveCfg = Release|Any CPU
 		{60BAA7DD-16D2-4934-889A-7CA728A56F4B}.Release|x86.Build.0 = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|x64.Build.0 = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Debug|x86.Build.0 = Debug|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|Any CPU.Build.0 = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|x64.ActiveCfg = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|x64.Build.0 = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|x86.ActiveCfg = Release|Any CPU
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -67,5 +81,6 @@ Global
 		{8B7BDD80-AC0A-4A10-B007-1282FC58AFBD} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{D04770F3-23EF-4B43-9FC5-1116827560E5} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{60BAA7DD-16D2-4934-889A-7CA728A56F4B} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{48A91397-421C-4EE9-9BF5-86B06DAC0313} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

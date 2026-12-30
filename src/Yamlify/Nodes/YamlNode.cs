@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace Yamlify.Nodes;
 
@@ -45,7 +45,28 @@ public abstract class YamlNode
     /// Creates a deep clone of this node.
     /// </summary>
     /// <returns>A deep clone of this node.</returns>
+    /// <remarks>
+    /// A node that occurs several times below this node is cloned once, so the clone has the same structure.
+    /// </remarks>
     public abstract YamlNode DeepClone();
+
+    /// <summary>
+    /// Clones this node as part of a larger clone.
+    /// </summary>
+    /// <param name="clones">The clones created so far, by their original node.</param>
+    internal virtual YamlNode DeepClone(Dictionary<YamlNode, YamlNode> clones)
+    {
+        if (!clones.TryGetValue(this, out var clone))
+        {
+            clone = DeepClone();
+            clones.Add(this, clone);
+        }
+
+        return clone;
+    }
+
+    // YamlScalarNode compares by value, but clones are tracked by identity.
+    internal static Dictionary<YamlNode, YamlNode> CreateCloneMap() => new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// Implicit conversion from string to YamlScalarNode.
@@ -55,20 +76,27 @@ public abstract class YamlNode
     /// <summary>
     /// Implicit conversion from int to YamlScalarNode.
     /// </summary>
-    public static implicit operator YamlNode(int value) => new YamlScalarNode(value.ToString());
+    public static implicit operator YamlNode(int value) => (long)value;
 
     /// <summary>
     /// Implicit conversion from long to YamlScalarNode.
     /// </summary>
-    public static implicit operator YamlNode(long value) => new YamlScalarNode(value.ToString());
+    public static implicit operator YamlNode(long value)
+        => YamlScalarNode.CreatePlain(value.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Implicit conversion from double to YamlScalarNode.
     /// </summary>
-    public static implicit operator YamlNode(double value) => new YamlScalarNode(value.ToString());
+    public static implicit operator YamlNode(double value) => YamlScalarNode.CreatePlain(value switch
+    {
+        double.PositiveInfinity => ".inf",
+        double.NegativeInfinity => "-.inf",
+        double.NaN => ".nan",
+        _ => value.ToString(CultureInfo.InvariantCulture)
+    });
 
     /// <summary>
     /// Implicit conversion from bool to YamlScalarNode.
     /// </summary>
-    public static implicit operator YamlNode(bool value) => new YamlScalarNode(value ? "true" : "false");
+    public static implicit operator YamlNode(bool value) => YamlScalarNode.CreatePlain(value ? "true" : "false");
 }

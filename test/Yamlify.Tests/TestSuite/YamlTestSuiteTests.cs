@@ -46,6 +46,7 @@ public class YamlTestSuiteTests
                                   $"Expected:\n{testCase.Tree}\n" +
                                   $"Actual:\n{actualEvents}\n" +
                                   $"Differences:\n{string.Join("\n", differences)}";
+                    Assert.Fail(message);
                 }
             }
         }

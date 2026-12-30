@@ -21,12 +21,12 @@ public sealed class YamlDocument
     public IList<TagDirective> TagDirectives { get; } = new List<TagDirective>();
 
     /// <summary>
-    /// Gets whether the document has an explicit start marker (---).
+    /// Gets or sets whether the document has an explicit start marker (---).
     /// </summary>
     public bool HasExplicitStart { get; set; }
 
     /// <summary>
-    /// Gets whether the document has an explicit end marker (...).
+    /// Gets or sets whether the document has an explicit end marker (...).
     /// </summary>
     public bool HasExplicitEnd { get; set; }
 

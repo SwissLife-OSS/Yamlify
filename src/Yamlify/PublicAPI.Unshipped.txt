@@ -1,3 +1,81 @@
 #nullable enable
+Yamlify.ScalarStyle.Verbatim = 6 -> Yamlify.ScalarStyle
+Yamlify.ScalarStyleSelector
+Yamlify.Serialization.KeepEmptyValueAttribute
+Yamlify.Serialization.KeepEmptyValueAttribute.KeepEmptyValueAttribute() -> void
 Yamlify.Serialization.KeepNullValueAttribute
 Yamlify.Serialization.KeepNullValueAttribute.KeepNullValueAttribute() -> void
+Yamlify.Serialization.YamlCollectionStyleAttribute
+Yamlify.Serialization.YamlCollectionStyleAttribute.Style.get -> Yamlify.CollectionStyle
+Yamlify.Serialization.YamlCollectionStyleAttribute.YamlCollectionStyleAttribute(Yamlify.CollectionStyle style) -> void
+Yamlify.Serialization.YamlReadErrors
+Yamlify.Serialization.YamlScalarStyleAttribute
+Yamlify.Serialization.YamlScalarStyleAttribute.Style.get -> Yamlify.ScalarStyle
+Yamlify.Serialization.YamlScalarStyleAttribute.YamlScalarStyleAttribute(Yamlify.ScalarStyle style) -> void
+Yamlify.Serialization.YamlSerializerOptions.AlwaysWriteDecimalPoint.get -> bool
+Yamlify.Serialization.YamlSerializerOptions.AlwaysWriteDecimalPoint.set -> void
+Yamlify.Serialization.YamlSerializerOptions.IgnoreEmptyCollections.get -> bool
+Yamlify.Serialization.YamlSerializerOptions.IgnoreEmptyCollections.set -> void
+Yamlify.Serialization.YamlSerializerOptions.IgnoreEmptyStrings.get -> bool
+Yamlify.Serialization.YamlSerializerOptions.IgnoreEmptyStrings.set -> void
+Yamlify.Serialization.YamlSerializerOptions.NewLine.get -> string!
+Yamlify.Serialization.YamlSerializerOptions.NewLine.set -> void
+Yamlify.Serialization.YamlSerializerOptions.ScalarStyleSelector.get -> Yamlify.ScalarStyleSelector?
+Yamlify.Serialization.YamlSerializerOptions.ScalarStyleSelector.set -> void
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.AlwaysWriteDecimalPoint.get -> bool
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.AlwaysWriteDecimalPoint.set -> void
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.IgnoreEmptyCollections.get -> bool
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.IgnoreEmptyCollections.set -> void
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.IgnoreEmptyStrings.get -> bool
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.IgnoreEmptyStrings.set -> void
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.NewLine.get -> string!
+Yamlify.Serialization.YamlSourceGenerationOptionsAttribute.NewLine.set -> void
+Yamlify.Serialization.YamlValue
+Yamlify.Serialization.YamlValue.Equals(Yamlify.Serialization.YamlValue? other) -> bool
+Yamlify.Serialization.YamlValue.GetBoolean() -> bool
+Yamlify.Serialization.YamlValue.GetDouble() -> double
+Yamlify.Serialization.YamlValue.GetInt64() -> long
+Yamlify.Serialization.YamlValue.GetString() -> string!
+Yamlify.Serialization.YamlValue.Items.get -> System.Collections.Generic.IReadOnlyList<Yamlify.Serialization.YamlValue!>!
+Yamlify.Serialization.YamlValue.Kind.get -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValue.Properties.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, Yamlify.Serialization.YamlValue!>>!
+Yamlify.Serialization.YamlValue.TryGetValue(string! key, out Yamlify.Serialization.YamlValue? value) -> bool
+Yamlify.Serialization.YamlValue.WriteTo(Yamlify.Utf8YamlWriter! writer) -> void
+Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Boolean = 1 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Float = 3 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Integer = 2 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Mapping = 6 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Null = 0 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.Sequence = 5 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Serialization.YamlValueKind.String = 4 -> Yamlify.Serialization.YamlValueKind
+Yamlify.Utf8YamlWriter.WriteNumber(decimal value) -> void
+Yamlify.Utf8YamlWriter.WriteNumber(float value) -> void
+Yamlify.Utf8YamlWriter.WriteNumber(ulong value) -> void
+Yamlify.Utf8YamlWriter.WritePropertyName(System.ReadOnlySpan<char> propertyName, Yamlify.ScalarStyle style) -> void
+Yamlify.Utf8YamlWriter.WriteString(System.ReadOnlySpan<char> value, Yamlify.ScalarStyle style) -> void
+Yamlify.Utf8YamlWriter.WriteString(string? value, Yamlify.ScalarStyle style) -> void
+Yamlify.YamlWriterOptions.AlwaysWriteDecimalPoint.get -> bool
+Yamlify.YamlWriterOptions.AlwaysWriteDecimalPoint.init -> void
+Yamlify.YamlWriterOptions.NewLine.get -> string!
+Yamlify.YamlWriterOptions.NewLine.init -> void
+Yamlify.YamlWriterOptions.ScalarStyleSelector.get -> Yamlify.ScalarStyleSelector?
+Yamlify.YamlWriterOptions.ScalarStyleSelector.init -> void
+override Yamlify.Serialization.YamlValue.Equals(object? obj) -> bool
+override Yamlify.Serialization.YamlValue.GetHashCode() -> int
+override Yamlify.Serialization.YamlValue.ToString() -> string!
+static Yamlify.Serialization.YamlValue.Create(bool value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Create(double value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Create(long value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Create(string? value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Mapping(params System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, Yamlify.Serialization.YamlValue!>>! properties) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Null.get -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Read(ref Yamlify.Utf8YamlReader reader) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.Sequence(params System.Collections.Generic.IEnumerable<Yamlify.Serialization.YamlValue!>! items) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.implicit operator Yamlify.Serialization.YamlValue!(bool value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.implicit operator Yamlify.Serialization.YamlValue!(double value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.implicit operator Yamlify.Serialization.YamlValue!(int value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.implicit operator Yamlify.Serialization.YamlValue!(long value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlValue.implicit operator Yamlify.Serialization.YamlValue!(string? value) -> Yamlify.Serialization.YamlValue!
+static Yamlify.Serialization.YamlReadErrors.ThrowIfMergeKey(in Yamlify.Utf8YamlReader reader) -> void
+static Yamlify.Serialization.YamlReadErrors.UnexpectedValue(in Yamlify.Utf8YamlReader reader, string! expected) -> Yamlify.YamlException!
