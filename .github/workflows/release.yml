@@ -9,6 +9,9 @@ on:
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       matrix:
         project: ['.']
@@ -50,8 +53,16 @@ jobs:
             /p:AssemblyVersion=${{ steps.extract_version.outputs.assembly_version }} \
             /p:FileVersion=${{ steps.extract_version.outputs.assembly_version }}
 
+      - name: NuGet login (OIDC)
+        id: nuget_login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Push
         shell: bash
         working-directory: ${{ matrix.project }}
+        env:
+          NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         run: |
-          find . -name '*.nupkg' -not -name '*.symbols.nupkg' | parallel --jobs 0 'dotnet nuget push {} --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json'
+          find . -name '*.nupkg' -not -name '*.symbols.nupkg' | xargs -I {} dotnet nuget push {} --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
